@@ -35,7 +35,7 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04F · Credit screening"', source)
         self.assertIn('"04G · Existing arrears matches"', source)
         self.assertIn('"04H · Focus cases"', source)
-        self.assertIn('pending_case_review(previous, processed_bank_frame)', source)
+        self.assertIn('pending_case_review(previous, processed_bank_frame, cheques)', source)
         self.assertIn('compare_existing_arrears_classification(screened, register, credits)', source)
         self.assertIn('screen_unreviewed_credits(original_bank_frame, recognized, cheques)', source)
         self.assertIn("prepare_import_preview(root, backup, manifest_path)", source)
