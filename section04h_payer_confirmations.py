@@ -133,4 +133,13 @@ def status_rows(focus, path=DEFAULT_PATH):
     result["Confirmed payer"] = result["Bank row ID"].map(
         lambda rid: saved.get(str(rid), {}).get("payer_name_confirmed", "")
     )
+    resolved = result["Identity status"] == "RESOLVED / HISTORY"
+    if "Case type" in result.columns:
+        result.loc[resolved, "Case type"] = "Identity confirmed — history"
+    if "Decision" in result.columns:
+        result.loc[resolved, "Decision"] = "PAYER CONFIRMED — NO RENT POSTING"
+    if "Next evidence check" in result.columns:
+        result.loc[resolved, "Next evidence check"] = (
+            "Payer confirmed; rent period and ledger allocation remain separate"
+        )
     return result
