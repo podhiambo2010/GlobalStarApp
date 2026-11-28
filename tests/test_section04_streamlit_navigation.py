@@ -26,6 +26,8 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04A · Evidence verification"', source)
         self.assertIn('"04B · Consolidated staging"', source)
         self.assertIn('"04C · Database readiness"', source)
+        self.assertIn('"04D · Import preview"', source)
+        self.assertIn("prepare_import_preview(root, backup, manifest_path)", source)
         self.assertIn('summarize(root, backup)', source)
         self.assertIn('build_manifest(root, backup)', source)
         self.assertNotIn('apply_migration(', source)
