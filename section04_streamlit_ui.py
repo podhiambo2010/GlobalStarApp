@@ -39,7 +39,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
-        "04G · Tenant evidence matching"
+        "04G · Existing arrears matches"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
