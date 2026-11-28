@@ -1,0 +1,44 @@
+"""Static integration checks for visible Section 04 Streamlit navigation.
+
+Avoid importing app_frontend: it is a top-level Streamlit application that
+would request bank/tenant Excel files during test collection.
+"""
+import ast
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class StreamlitSection04Tests(unittest.TestCase):
+    def test_navigation_and_rendering_connected(self):
+        source = (ROOT / "app_frontend.py").read_text(encoding="utf-8")
+        self.assertIn('"Section 04 · Permanent Reconciliation Register",', source)
+        self.assertIn('elif module == "Section 04 · Permanent Reconciliation Register":', source)
+        self.assertIn('from section04_streamlit_ui import render_section_04', source)
+        self.assertIn('render_section_04()', source)
+        ast.parse(source)
+
+    def test_tabs_and_read_only_contract(self):
+        source = (ROOT / "section04_streamlit_ui.py").read_text(encoding="utf-8")
+        ast.parse(source)
+        self.assertIn('"04A · Evidence verification"', source)
+        self.assertIn('"04B · Consolidated staging"', source)
+        self.assertIn('"04C · Database readiness"', source)
+        self.assertIn('summarize(root, backup)', source)
+        self.assertIn('build_manifest(root, backup)', source)
+        self.assertNotIn('apply_migration(', source)
+        self.assertNotIn('execute_sql(', source)
+        self.assertNotIn('st.button("Import', source)
+
+    def test_diagnostic_does_not_require_write_access(self):
+        source = (ROOT / "section04_streamlit_ui.py").read_text(encoding="utf-8")
+        self.assertNotIn('psycopg.connect', source)
+        self.assertNotIn('postgresql://', source)
+        self.assertNotIn('save_splits(', source)
+        self.assertNotIn('save_review(', source)
+
+
+if __name__ == "__main__":
+    unittest.main()
