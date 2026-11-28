@@ -43,6 +43,42 @@ class FocusCaseTests(unittest.TestCase):
         pd.testing.assert_frame_equal(self.rows, rows)
         pd.testing.assert_frame_equal(self.bank, bank)
 
+    def test_original_returned_cheques_are_history_not_new_rent(self):
+        original = self.rows.iloc[1].copy()
+        original["Bank_Row_ID"] = "returned-cheque:1"
+        original["Ref_Clean"] = "FT25314B23L2"
+        original["Money In Num"] = 30000
+        original["Transaction Details"] = "Chq Dep CHQ004680 DREAMLINE EXPRESS LIMITED BANK"
+        special = pd.DataFrame([original])
+        events = [{
+            "source_kind": "cheque_allocation",
+            "posting_state": "approved_ledger_pending",
+            "decision_payload": {
+                "original_credit_row_id": "returned-cheque:1",
+                "amount_ksh": 30000,
+                "rent_posted": False,
+                "cheque_number": "4680",
+            },
+        }]
+        result = pending_case_review(special, self.bank, events)
+        self.assertEqual(result.iloc[0]["Case type"], "Resolved / History — original returned cheque")
+        self.assertEqual(result.iloc[0]["Decision"], "HISTORY ONLY — NO DUPLICATE RENT")
+        self.assertIn("11 Nov", result.iloc[0]["Next evidence check"])
+
+    def test_approved_cheque_amount_mismatch_blocks(self):
+        original = self.rows.iloc[1].copy()
+        original["Bank_Row_ID"] = "returned-cheque:1"
+        original["Money In Num"] = 30000
+        events = [{
+            "source_kind": "cheque_allocation", "posting_state": "approved_ledger_pending",
+            "decision_payload": {
+                "original_credit_row_id": "returned-cheque:1",
+                "amount_ksh": 60000, "rent_posted": False,
+            },
+        }]
+        with self.assertRaisesRegex(ValueError, "amount disagrees"):
+            pending_case_review(pd.DataFrame([original]), self.bank, events)
+
     def test_duplicate_bank_rows_block(self):
         duplicate = pd.concat([self.bank, self.bank.iloc[[0]]], ignore_index=True)
         with self.assertRaisesRegex(ValueError, "Duplicate"):
