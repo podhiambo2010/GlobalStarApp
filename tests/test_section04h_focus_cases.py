@@ -35,7 +35,7 @@ class FocusCaseTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["Earlier review status"], "Pending (reviewed)")
         self.assertIn("Removed before", result.iloc[1]["Bank validity evidence"])
         self.assertFalse(result["Bank row ID"].eq("c:1").any())
-        self.assertTrue(result["Decision"].eq("UNRESOLVED — NO WRITES").all())
+        self.assertTrue(result["Decision"].eq("PAYER IDENTITY PENDING — NO LEDGER WRITES").all())
 
     def test_mutation_protection(self):
         rows, bank = self.rows.copy(deep=True), self.bank.copy(deep=True)
