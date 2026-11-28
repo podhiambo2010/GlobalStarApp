@@ -11,6 +11,7 @@ import streamlit as st
 from section04a_evidence_audit import summarize
 from section04b_staging_manifest import build_manifest
 from section04d_import_preview import prepare_import_preview
+from section04d_sql_package import generate_sql
 
 DEFAULT_BACKUP = Path(r"D:\Projects\GlobalStarApp_Backup_20261126")
 MANIFEST_FILE = "GSIL_Section04B_staging_manifest.json"
@@ -175,7 +176,35 @@ def render_section_04(root="."):
             st.dataframe(pd.DataFrame(summary["source_files"])[
                 ["source_kind", "source_filename", "record_count", "sha256"]
             ], hide_index=True, width="stretch")
+        st.markdown("**Prepare the protected, transaction-safe SQL package**")
         st.caption(
-            "No import button is provided. No Supabase data, bank transactions, "
-            "tenant allocations or rent-ledger balances are written."
+            "This operation recomputes verification from the original local files. "
+            "The SQL package is private financial evidence; it is never uploaded "
+            "or executed automatically. Save it only in your protected backup folder."
+        )
+        if st.button("Prepare downloadable 04D SQL package (NO DATABASE WRITES)",
+                     key="gs04d_prepare_sql"):
+            try:
+                checked = prepare_import_preview(root, backup, manifest_path)
+                st.session_state["gs04d_sql_package"] = generate_sql(checked)
+                st.success("Verified import SQL package generated locally. No database writes.")
+            except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                st.session_state.pop("gs04d_sql_package", None)
+                st.error(f"SQL package generation blocked: {exc}")
+        package = st.session_state.get("gs04d_sql_package")
+        if package:
+            st.download_button(
+                "Download private 04D import SQL (NOT EXECUTED)",
+                data=package,
+                file_name="GSIL_Section04D_verified_evidence_import.sql",
+                mime="text/plain",
+                key="gs04d_download_sql",
+            )
+            st.warning(
+                "The file contains sensitive financial particulars. Keep it private; "
+                "do not commit it to GitHub. Database import and rent posting have NOT occurred."
+            )
+        st.caption(
+            "No database import button is provided. The SQL is prepared for separate "
+            "review and controlled execution; no bank transactions or rent-ledger balances are written."
         )
