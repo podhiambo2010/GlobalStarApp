@@ -36,6 +36,8 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04G · Existing arrears matches"', source)
         self.assertIn('"04H · Focus cases"', source)
         self.assertIn('"04I · Posting readiness"', source)
+        self.assertIn('"04J · Ledger preflight"', source)
+        self.assertIn('ledger_preflight(months, live["counts"])', source)
         self.assertIn('cheque_posting_readiness(audit)', source)
         self.assertIn('pending_case_review(previous, processed_bank_frame, cheques)', source)
         self.assertIn('compare_existing_arrears_classification(screened, register, credits)', source)
