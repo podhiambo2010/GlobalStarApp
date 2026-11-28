@@ -35,10 +35,10 @@ def render_section_04(root=".", original_bank_frame=None):
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
-        "04E · Recognize prior bank reviews"
+        "04E · Recognize prior bank reviews", "04F · Credit screening"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -286,4 +286,66 @@ def render_section_04(root=".", original_bank_frame=None):
                     "This comparison does not update uploaded bank data, JSON decisions, "
                     "database links or rent accounts. Identical repeated bank rows require "
                     "identity verification before they can be treated as resolved."
+                )
+
+    with tab_f:
+        st.subheader("04F · Incoming credit evidence screening")
+        st.caption(
+            "Screen unmatched incoming bank credits for cheque history, "
+            "reversals and deposit/advance clues before any new human review. "
+            "All suggestions are non-binding and read-only."
+        )
+        if original_bank_frame is None:
+            st.warning("Load a KCB statement to screen incoming credits.")
+        elif st.button("Screen unmatched incoming credits (READ ONLY)", key="gs04f_screen"):
+            try:
+                from section04_live_database_status import read_review_evidence, read_cheque_evidence
+                from section04e_bank_recognition import recognize_prior_evidence
+                from section04f_credit_screening import screen_unreviewed_credits
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                historical = read_review_evidence(dsn)
+                cheques = read_cheque_evidence(dsn)
+                recognized = recognize_prior_evidence(original_bank_frame, historical)
+                screened = screen_unreviewed_credits(original_bank_frame, recognized, cheques)
+                st.session_state["gs04f_screened"] = screened
+                st.session_state["gs04f_statement_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+                st.session_state["gs04f_original_action_count"] = int(
+                    recognized["Recognition"].str.startswith("Action required").sum()
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04f_screened", None)
+                st.session_state.pop("gs04f_statement_ids", None)
+                st.error(f"Credit screening blocked ({type(exc).__name__}): {exc}")
+        if original_bank_frame is not None and "gs04f_screened" in st.session_state:
+            current_ids = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            if current_ids != st.session_state.get("gs04f_statement_ids", []):
+                st.warning("Bank statement has changed. Run the screening again.")
+            else:
+                from section04f_credit_screening import screen_groups
+                screened = st.session_state["gs04f_screened"]
+                groups = screen_groups(screened)
+                cols = st.columns(3)
+                cols[0].metric("Incoming credit cases screened", len(screened))
+                cols[1].metric("Approved cheques still unposted",
+                               len(groups["Approved cheque — posting pending"]))
+                cols[2].metric("Unclassified incoming credits",
+                               len(groups["Unclassified incoming credit"]))
+                st.info(
+                    "Screening is NOT financial approval. A possible reversal, "
+                    "deposit, advance rent or owner transfer requires supporting evidence; "
+                    "the app does not assign a tenancy, exclude a credit or post rent."
+                )
+                available = ["All screening results"] + [
+                    name for name, subset in groups.items() if len(subset)
+                ]
+                chosen = st.selectbox("Review screening category", available, key="gs04f_category")
+                selected = screened if chosen == "All screening results" else groups[chosen]
+                if selected.empty:
+                    st.info("No rows in this category.")
+                else:
+                    st.dataframe(selected, hide_index=True, width="stretch")
+                st.caption(
+                    "The Section 04E action count includes possible non-rent credits. "
+                    "Only original KCB evidence and existing Supabase history were consulted. "
+                    "No data or ledger records were altered."
                 )
