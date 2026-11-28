@@ -95,3 +95,38 @@ def read_review_evidence(dsn):
             } for row in cur.fetchall()]
     # The imported current review snapshots are unique per bank-row identity.
     return records
+
+
+def read_cheque_evidence(dsn):
+    """Fetch approved cheque evidence without changing or posting it."""
+    if not dsn:
+        raise ValueError("Restricted reader connection is not configured")
+    import psycopg2
+    parsed = psycopg2.extensions.parse_dsn(dsn)
+    host, username = parsed.get("host"), parsed.get("user")
+    if not ((host == POOLER_HOST and username == f"{EXPECTED_ROLE}.{PROJECT_REF}")
+            or (host == DIRECT_HOST and username == EXPECTED_ROLE)):
+        raise PermissionError("Only the established restricted reader is allowed")
+    with psycopg2.connect(dsn=dsn, sslmode="require", connect_timeout=8,
+                          options="-c statement_timeout=8000") as conn:
+        conn.set_session(readonly=True, autocommit=False)
+        with conn.cursor() as cur:
+            cur.execute("select current_user,current_database()")
+            if cur.fetchone() != (EXPECTED_ROLE, "postgres"):
+                raise PermissionError("Unexpected database identity")
+            cur.execute(f"""
+                select s.source_kind,e.source_record_key,e.source_event_index,
+                       e.posting_state,e.decision_payload
+                from "{SCHEMA}"."reconciliation_decision_events" e
+                join "{SCHEMA}"."reconciliation_evidence_sources" s on s.id=e.source_id
+                where s.import_state='verified'
+                  and s.source_kind in ('cheque_clearance','cheque_allocation')
+                order by s.source_kind,e.source_event_index
+            """)
+            rows = cur.fetchall()
+    return [
+        {"source_kind": r[0], "source_record_key": r[1],
+         "source_event_index": int(r[2]), "posting_state": r[3],
+         "decision_payload": r[4]}
+        for r in rows
+    ]
