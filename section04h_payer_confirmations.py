@@ -47,10 +47,18 @@ def checked_identifications(focus):
         original_date = row["Transaction date"]
         # The arrears backend may return pandas Timestamp or datetime rather
         # than the DD.MM.YYYY string Streamlit displays in its table.
-        normalized_date = pd.to_datetime(
-            str(original_date).strip().replace(".", "/"),
-            dayfirst=True, errors="coerce"
-        )
+        if isinstance(original_date, (pd.Timestamp, datetime)):
+            normalized_date = pd.Timestamp(original_date)
+        else:
+            date_text = str(original_date).strip()
+            if len(date_text) == 10 and date_text[2] in "./" and date_text[5] in "./":
+                normalized_date = pd.to_datetime(
+                    date_text.replace("/", "."), format="%d.%m.%Y", errors="coerce"
+                )
+            else:
+                # ISO date/timestamps are year-first: dayfirst=True would
+                # misread 2025-11-10 as October 11.
+                normalized_date = pd.to_datetime(date_text, errors="coerce")
         expected_date = pd.to_datetime(item["day"], format="%d.%m.%Y")
         if pd.isna(normalized_date) or normalized_date.date() != expected_date.date():
             raise ValueError(
