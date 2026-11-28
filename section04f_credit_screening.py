@@ -71,20 +71,28 @@ def screen_unreviewed_credits(bank_frame, recognized, cheque_events):
             if ref:
                 debit_by_ref_amount[(ref, outgoing)].append(row)
     latest_cheques = {}
+    original_returned = {}
     for event in cheque_events:
         if not isinstance(event, dict):
             raise ValueError("Invalid cheque event")
-        if event.get("source_kind") != "cheque_allocation":
+        kind = event.get("source_kind")
+        if kind not in {"cheque_allocation", "cheque_clearance"}:
             continue
         payload = event.get("decision_payload")
         if not isinstance(payload, dict):
-            raise ValueError("Missing original cheque allocation evidence")
+            raise ValueError("Missing original cheque evidence")
+        original_id = payload.get("original_credit_row_id")
+        returned_id = payload.get("returned_debit_row_id")
         successful = payload.get("successful_credit_row_id")
-        if not successful:
-            raise ValueError("Approved allocation without cleared-credit identity")
-        if event.get("posting_state") != "approved_ledger_pending" or payload.get("rent_posted") is not False:
-            raise ValueError("Cheque status changed; do not infer posting")
-        latest_cheques[str(successful)] = payload
+        if kind == "cheque_allocation":
+            if not successful or not original_id or not returned_id:
+                raise ValueError("Approved cheque allocation missing lifecycle identifiers")
+            if event.get("posting_state") != "approved_ledger_pending" or payload.get("rent_posted") is not False:
+                raise ValueError("Cheque status changed; do not infer posting")
+            if str(successful) in latest_cheques:
+                raise ValueError("Two allocations claim the same cleared cheque credit")
+            latest_cheques[str(successful)] = payload
+            original_returned[str(original_id)] = payload
     output = []
     for i, (_, row) in enumerate(bank.iterrows()):
         recog = recognized.iloc[i]
@@ -94,6 +102,12 @@ def screen_unreviewed_credits(bank_frame, recognized, cheque_events):
             continue
         if incoming == 0:
             category, note = "Non-credit review", "No positive bank receipt: review only if an exceptional mixed-direction row"
+        elif rid in original_returned:
+            p = original_returned[rid]
+            category, note = "Returned cheque — original credit (historical)", (
+                f"Cheque {p.get('cheque_number', '')} was returned; "
+                "later successful credit is separately approved. No new rental posting"
+            )
         elif rid in latest_cheques:
             p = latest_cheques[rid]
             expected = _cents(p.get("amount_ksh"))
@@ -144,6 +158,7 @@ def screen_groups(screened):
         raise ValueError("Invalid screening result")
     return {name: screened[screened["Screening category"] == name] for name in [
         "Approved cheque — posting pending",
+        "Returned cheque — original credit (historical)",
         "Possible reversal — verify pair",
         "Possible reversal — missing pair",
         "Deposit candidate — verify liability",
