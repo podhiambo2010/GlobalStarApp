@@ -90,6 +90,37 @@ class RecognitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fingerprint"):
             recognize_prior_evidence(bank, [])
 
+    def test_debits_and_opening_balance_not_rental_action(self):
+        bank = pd.DataFrame({
+            "Transaction Date": ["21.09.2025", "22.09.2025", "23.09.2025"],
+            "Value Date": ["21.09.2025", "22.09.2025", "23.09.2025"],
+            "Ref_Clean": ["", "BANKFEE", "RENTREF"],
+            "Transaction Details": ["BALANCE B/FWD", "Bank to mobile charge", "Tenant rent"],
+            "Money In Num": [0, 0, 20000],
+            "Money Out Num": [0, -76.25, 0],
+        })
+        result = recognize_prior_evidence(bank, [])
+        groups = recognition_groups(result)
+        self.assertEqual(len(groups["Bank information"]), 2)
+        self.assertEqual(len(groups["Action required"]), 1)
+        self.assertEqual(result.iloc[2]["Recognition"], "Action required — incoming credit without saved decision")
+
+    def test_shared_reference_on_outflow_not_candidate(self):
+        bank = pd.DataFrame({
+            "Transaction Date": ["20.11.2026", "21.11.2026"],
+            "Value Date": ["20.11.2026", "21.11.2026"],
+            "Ref_Clean": ["SHARED", "SHARED"],
+            "Transaction Details": ["Bank transfer fee", "Incoming transfer"],
+            "Money In Num": [0, 5000],
+            "Money Out Num": [-60, 0],
+        })
+        evidence = [{"source_kind": "individual_review_audit",
+                     "bank_reference": "SHARED", "decision_class": "exclude",
+                     "historical_bank_row_id": "older-row"}]
+        result = recognize_prior_evidence(bank, evidence)
+        self.assertIn("Bank information", result.iloc[0]["Recognition"])
+        self.assertIn("Reference candidate", result.iloc[1]["Recognition"])
+
     def test_no_local_source_changes(self):
         bank = frame()
         before = bank.copy(deep=True)
