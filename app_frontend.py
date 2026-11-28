@@ -62,6 +62,7 @@ module = st.sidebar.radio(
         "eTIMS Tax Invoices & Bank Statements",
         "Demand Notice Builder",
         "Bank Statement Audit",
+        "Section 04 · Permanent Reconciliation Register",
         "Annual P&L & iTax Statement",
     ],
 )
@@ -1985,6 +1986,10 @@ elif module == "eTIMS Tax Invoices & Bank Statements":
                     st.success(f"Official eTIMS Tax Invoice successfully transmitted to {t_name} ({recipient_email})!")
                 else:
                     st.error(msg)
+
+elif module == "Section 04 · Permanent Reconciliation Register":
+  from section04_streamlit_ui import render_section_04
+  render_section_04()
 
 elif module == "Bank Statement Audit":
   st.subheader("🏦 KCB Bank Statement Audit & Reconciliation")
