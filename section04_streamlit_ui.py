@@ -126,13 +126,40 @@ def render_section_04(root="."):
         st.caption("No save, import, allocation or posting action is available on this page.")
     with tab_c:
         st.subheader("04C · Supabase evidence register")
-        st.success("Three restricted evidence tables created in gs_streamlit_v1; no historical records imported.")
+        st.info("Three restricted evidence tables are available in gs_streamlit_v1. Use the live count check below for current import status.")
         st.dataframe(pd.DataFrame([
             {"Table": "reconciliation_evidence_sources", "Purpose": "Original source fingerprints"},
             {"Table": "reconciliation_decision_events", "Purpose": "Historical decisions and amendments"},
             {"Table": "reconciliation_movement_links", "Purpose": "Verified bank-row links"},
         ]), hide_index=True, width="stretch")
         st.warning("Database status shown here is the verified Section 04C setup, not a live connection test. Do not interpret it as evidence import completion.")
+        st.markdown("**Live restricted database verification**")
+        if st.button("Refresh actual database counts (read-only)", key="gs04_live_counts"):
+            try:
+                from section04_live_database_status import read_evidence_counts
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                state = read_evidence_counts(dsn)
+                st.session_state["gs04_live_db_status"] = state
+            except Exception as exc:
+                st.session_state.pop("gs04_live_db_status", None)
+                st.error(f"Read-only database verification failed ({type(exc).__name__}).")
+        current = st.session_state.get("gs04_live_db_status")
+        if current:
+            counts = current["counts"]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Verified source registers", counts["reconciliation_evidence_sources"])
+            c2.metric("Stored evidence events", counts["reconciliation_decision_events"])
+            c3.metric("Verified movement links", counts["reconciliation_movement_links"])
+            if (counts["reconciliation_evidence_sources"] == 6
+                    and counts["reconciliation_decision_events"] == 131
+                    and all(s["import_state"] == "verified" for s in current["sources"])):
+                st.success("Section 04D historical evidence import verified in the live database.")
+            st.dataframe(pd.DataFrame(current["classifications"]), hide_index=True, width="stretch")
+            st.caption(
+                f"Bank movements: {counts['bank_movements']}; "
+                f"financial allocations: {counts['allocation_reviews']}; "
+                f"tenancies: {counts['tenancies']}. Database query is SELECT-only."
+            )
         st.caption("Import preview and controls are available under the separate 04D tab.")
 
     with tab_d:
