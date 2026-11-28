@@ -9,6 +9,7 @@ from pathlib import Path
 import json
 import os
 import tempfile
+import pandas as pd
 
 # Explicit owner confirmation, 28 Nov 2026, in the reconciliation conversation.
 CONFIRMED = {
@@ -39,10 +40,29 @@ def checked_identifications(focus):
     for _, row in focus.iterrows():
         if str(row["Case type"]).startswith("Resolved / History"):
             continue
-        reference = str(row["Bank reference"]).strip()
+        reference = str(row["Bank reference"]).strip().upper()
         item = CONFIRMED.get(reference)
-        if item is None or str(row["Transaction date"]) != item["day"] or float(row["Money in (KSh)"]) != item["amount"]:
-            raise ValueError("Owner confirmation does not match original date/reference/amount")
+        if item is None:
+            raise ValueError(f"Unrecognized owner-confirmed bank reference: {reference}")
+        original_date = row["Transaction date"]
+        # The arrears backend may return pandas Timestamp or datetime rather
+        # than the DD.MM.YYYY string Streamlit displays in its table.
+        normalized_date = pd.to_datetime(
+            str(original_date).strip().replace(".", "/"),
+            dayfirst=True, errors="coerce"
+        )
+        expected_date = pd.to_datetime(item["day"], format="%d.%m.%Y")
+        if pd.isna(normalized_date) or normalized_date.date() != expected_date.date():
+            raise ValueError(
+                f"{reference}: transaction date differs: {original_date!s}; "
+                f"expected {item['day']}"
+            )
+        actual_amount = float(row["Money in (KSh)"])
+        if actual_amount != item["amount"]:
+            raise ValueError(
+                f"{reference}: bank amount {actual_amount:g} differs from "
+                f"confirmed KSh {item['amount']:g}"
+            )
         particulars = str(row["Bank particulars"]).upper()
         if item["name"] == "Linet" and "LINE" not in particulars:
             raise ValueError("LINE narration is absent")
