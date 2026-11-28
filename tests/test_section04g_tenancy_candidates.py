@@ -45,7 +45,11 @@ class TenantEvidenceTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["Possible tenant"], "MC Home Decor")
 
     def test_ambiguous_tenants_are_not_silently_assigned(self):
-        result = match_tenancy_candidates(self.screened("Transfer MOWLEM rent"), self.tenancies)
+        duplicated_name = self.tenancies.loc[self.tenancies["Tenant Name"] == "Mowlem Holdings Limited"].copy()
+        duplicated_name.loc[:, "Tenancy_ID"] = "11:20250701:mowlem-other"
+        duplicated_name.loc[:, "Shop #"] = 11
+        both = pd.concat([self.tenancies, duplicated_name], ignore_index=True)
+        result = match_tenancy_candidates(self.screened("Transfer MOWLEM HOLDINGS rent"), both)
         self.assertIn("Ambiguous", result.iloc[0]["Candidate status"])
         self.assertEqual(result.iloc[0]["Possible tenancy ID"], "")
 
