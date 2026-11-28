@@ -69,7 +69,7 @@ class IdentityEvidenceTests(unittest.TestCase):
     def test_bank_amount_or_date_change_blocks(self):
         frame = _focus()
         frame.loc[frame["Bank row ID"] == "patricia:1", "Money in (KSh)"] = 30000
-        with self.assertRaisesRegex(ValueError, "does not match"):
+        with self.assertRaisesRegex(ValueError, "bank amount .* differs from confirmed"):
             checked_identifications(frame)
 
     def test_incorrect_case_count_blocks(self):
