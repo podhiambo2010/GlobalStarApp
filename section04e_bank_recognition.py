@@ -77,7 +77,20 @@ def recognize_prior_evidence(frame, evidence):
         # Prevent a duplicated value from masquerading as an unambiguous
         # one-to-one match, even if an occurrence suffix happens to align.
         duplicated = ordinals[rid.split(":")[0]] > 1
-        recognition = "Action required — no saved row decision"
+        incoming_raw = pd.to_numeric(bank_row.get("Money In Num", 0), errors="coerce")
+        outgoing_raw = pd.to_numeric(bank_row.get("Money Out Num", 0), errors="coerce")
+        incoming = float(incoming_raw) if pd.notna(incoming_raw) else 0.0
+        outgoing = float(outgoing_raw) if pd.notna(outgoing_raw) else 0.0
+        # Debit-only rows and zero-value opening entries are not rental receipts.
+        # Preserve them as visible evidence, never auto-exclude or auto-post.
+        if incoming == 0 and outgoing == 0:
+            recognition = "Bank information — zero-value / opening balance"
+        elif incoming == 0 and outgoing != 0:
+            recognition = "Bank information — outflow / charge, not a rental receipt"
+        elif incoming != 0 and outgoing != 0:
+            recognition = "Action required — mixed-direction bank row"
+        else:
+            recognition = "Action required — incoming credit without saved decision"
         prior = ""
         tenancy = ""
         reason = ""
@@ -102,7 +115,7 @@ def recognize_prior_evidence(frame, evidence):
                     recognition = "Action required — previously pending"
                 else:
                     recognition = "Action required — restored"
-        elif ref in refs:
+        elif ref in refs and incoming > 0:
             recognition = "Reference candidate only — verify date, amount and particulars"
         rows.append({
             "Transaction Date": bank_row.get("Transaction Date", ""),
@@ -125,5 +138,6 @@ def recognition_groups(recognized):
         "Identity verification": recognized[recognized["Recognition"].str.startswith("Identity verification")],
         "Reference candidates": recognized[recognized["Recognition"].str.startswith("Reference candidate")],
         "Resolved / History": recognized[recognized["Recognition"].str.startswith("Resolved / History")],
+        "Bank information": recognized[recognized["Recognition"].str.startswith("Bank information")],
     }
     return categories
