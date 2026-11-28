@@ -50,3 +50,48 @@ def read_evidence_counts(dsn):
     if counts["reconciliation_decision_events"] != sum(s["record_count"] for s in sources):
         raise ValueError("Database source counts disagree with decision rows")
     return {"counts": counts, "sources": sources, "classifications": classifications}
+
+
+def read_review_evidence(dsn):
+    """Only current decision snapshots and bank-reference audit hints.
+
+    Keeps historical audit information separate from the latest review state.
+    Read-only under the existing restricted database role.
+    """
+    if not dsn:
+        raise ValueError("Restricted reader connection is not configured")
+    import psycopg2
+    parsed = psycopg2.extensions.parse_dsn(dsn)
+    host, username = parsed.get("host"), parsed.get("user")
+    if not ((host == POOLER_HOST and username == f"{EXPECTED_ROLE}.{PROJECT_REF}")
+            or (host == DIRECT_HOST and username == EXPECTED_ROLE)):
+        raise PermissionError("Only the established restricted reader is allowed")
+    with psycopg2.connect(dsn=dsn, sslmode="require", connect_timeout=8,
+                          options="-c statement_timeout=8000") as conn:
+        conn.set_session(readonly=True, autocommit=False)
+        with conn.cursor() as cur:
+            cur.execute("select current_user,current_database()")
+            if cur.fetchone() != (EXPECTED_ROLE, "postgres"):
+                raise PermissionError("Unexpected database identity")
+            cur.execute(f"""
+                select s.source_kind,e.historical_bank_row_id,e.bank_reference,
+                       e.decision_class,e.tenancy_id_as_reviewed,e.reason
+                from "{SCHEMA}"."reconciliation_decision_events" e
+                join "{SCHEMA}"."reconciliation_evidence_sources" s on s.id=e.source_id
+                where s.import_state='verified'
+                  and s.source_kind in (
+                    'current_individual_review', 'current_receipt_split',
+                    'individual_review_audit', 'legacy_reference_ignored'
+                  )
+                order by s.source_kind,e.source_event_index,e.source_record_key
+            """)
+            records = [{
+                "source_kind": row[0],
+                "historical_bank_row_id": row[1],
+                "bank_reference": row[2],
+                "decision_class": row[3],
+                "tenancy_id_as_reviewed": row[4],
+                "reason": row[5],
+            } for row in cur.fetchall()]
+    # The imported current review snapshots are unique per bank-row identity.
+    return records
