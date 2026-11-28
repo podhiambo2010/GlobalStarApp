@@ -375,19 +375,19 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     raise ValueError("Existing Arrears Payment Reminders report is not connected")
                 register, credits = arrears_report()
                 suggestions = compare_existing_arrears_classification(screened, register, credits)
-                st.session_state["gs04g_results"] = suggestions
-                st.session_state["gs04g_statement_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+                st.session_state["gs04g_arrears_results"] = suggestions
+                st.session_state["gs04g_arrears_statement_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
             except Exception as exc:
-                st.session_state.pop("gs04g_results", None)
-                st.session_state.pop("gs04g_statement_ids", None)
+                st.session_state.pop("gs04g_arrears_results", None)
+                st.session_state.pop("gs04g_arrears_statement_ids", None)
                 st.error(f"Read-only tenancy matching blocked ({type(exc).__name__}): {exc}")
-        if original_bank_frame is not None and "gs04g_results" in st.session_state:
+        if original_bank_frame is not None and "gs04g_arrears_results" in st.session_state:
             current_ids = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
-            if current_ids != st.session_state.get("gs04g_statement_ids", []):
+            if current_ids != st.session_state.get("gs04g_arrears_statement_ids", []):
                 st.warning("The bank statement has changed; match again before using these results.")
             else:
                 from section04g_arrears_bridge import arrears_bridge_groups
-                results = st.session_state["gs04g_results"]
+                results = st.session_state["gs04g_arrears_results"]
                 groups = arrears_bridge_groups(results)
                 cols = st.columns(3)
                 cols[0].metric("Credits linked to earlier classifications",
