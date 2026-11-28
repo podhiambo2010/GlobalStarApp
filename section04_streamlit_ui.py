@@ -471,9 +471,16 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 c1.metric("Payer identity records awaiting save", 0 if already else len(pending))
                 c2.metric("Returned cheques in history", len(historical))
                 c3.metric("New rent postings", 0)
-                st.markdown("**Payer identifications already confirmed by owner**")
-                if len(pending):
-                    st.dataframe(displayed, hide_index=True, width="stretch")
+                st.markdown("**Payer identities — only records still needing storage**")
+                open_rows = displayed[displayed["Identity status"] != "RESOLVED / HISTORY"] if "Identity status" in displayed.columns else displayed
+                closed_rows = displayed[displayed["Identity status"] == "RESOLVED / HISTORY"] if "Identity status" in displayed.columns else displayed.iloc[0:0]
+                if len(open_rows):
+                    st.dataframe(open_rows, hide_index=True, width="stretch")
+                else:
+                    st.success("No outstanding payer identity confirmations.")
+                if len(closed_rows):
+                    with st.expander("Resolved / History — owner-confirmed payers", expanded=False):
+                        st.dataframe(closed_rows, hide_index=True, width="stretch")
                 if confirmed is not None:
                     st.caption(
                         "Linet: 14 Oct and 10 Nov 2025, KSh 25,000 each. "
