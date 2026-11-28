@@ -24,7 +24,7 @@ def _show_table_rows(rows, empty_message):
         st.success(empty_message)
 
 
-def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, period_start=None, period_end=None, arrears_report=None):
+def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, period_start=None, period_end=None, arrears_report=None, processed_bank_frame=None):
     st.header("Section 04 — Permanent Reconciliation Register")
     st.caption(
         "Read-only visibility into earlier work. Existing tenancy decisions, "
@@ -35,11 +35,11 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
-        "04G · Existing arrears matches"
+        "04G · Existing arrears matches", "04H · Focus cases"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -415,4 +415,54 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     "This view reuses backend.tenancy_turnover_report(), the same "
                     "script run by Arrears Payment Reminders. It does not create "
                     "new tenant matches, save JSON changes or post rent."
+                )
+
+    with tab_h:
+        st.subheader("04H · Outstanding cases from existing arrears reviews")
+        st.caption(
+            "Show only cases not already identified by Arrears Payment Reminders. "
+            "Use bank dates, amounts and original particulars; no new tenant matching "
+            "or review decisions are created here."
+        )
+        if original_bank_frame is None or arrears_report is None or processed_bank_frame is None:
+            st.warning("Existing bank and arrears evidence is required.")
+        elif st.button("Inspect unresolved cases (READ ONLY)", key="gs04h_focus"):
+            try:
+                from section04_live_database_status import read_review_evidence, read_cheque_evidence
+                from section04e_bank_recognition import recognize_prior_evidence
+                from section04f_credit_screening import screen_unreviewed_credits
+                from section04g_arrears_bridge import compare_existing_arrears_classification
+                from section04h_focus_cases import pending_case_review
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                history = read_review_evidence(dsn)
+                cheques = read_cheque_evidence(dsn)
+                recognized = recognize_prior_evidence(original_bank_frame, history)
+                screened = screen_unreviewed_credits(original_bank_frame, recognized, cheques)
+                register, credits = arrears_report()
+                previous = compare_existing_arrears_classification(screened, register, credits)
+                focus = pending_case_review(previous, processed_bank_frame)
+                st.session_state["gs04h_focus_results"] = focus
+                st.session_state["gs04h_focus_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            except Exception as exc:
+                st.session_state.pop("gs04h_focus_results", None)
+                st.session_state.pop("gs04h_focus_ids", None)
+                st.error(f"Cannot inspect existing exceptions ({type(exc).__name__}): {exc}")
+        if original_bank_frame is not None and "gs04h_focus_results" in st.session_state:
+            if original_bank_frame["Bank_Row_ID"].astype(str).tolist() != st.session_state.get("gs04h_focus_ids"):
+                st.warning("Statement changed; re-run read-only inspection.")
+            else:
+                result = st.session_state["gs04h_focus_results"]
+                previously_pending = int(result["Case type"].isin(["Needs manual review", "Needs identity verification"]).sum())
+                eligibility = int((result["Case type"] == "Outside existing arrears credit set").sum())
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Earlier manual-review cases", previously_pending)
+                c2.metric("Eligibility exceptions", eligibility)
+                c3.metric("Total focus cases", len(result))
+                if len(result):
+                    st.dataframe(result, hide_index=True, width="stretch")
+                else:
+                    st.success("No unresolved cases in the loaded statement under this evidence screen.")
+                st.caption(
+                    "Prior provisional matching remains intact. Neither the KCB "
+                    "workbook nor the JSON registers nor Supabase/ledger records are modified."
                 )
