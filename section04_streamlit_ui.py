@@ -452,17 +452,47 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 st.warning("Statement changed; re-run read-only inspection.")
             else:
                 result = st.session_state["gs04h_focus_results"]
+                from section04h_payer_confirmations import (
+                    checked_identifications, save_identifications, status_rows, read_confirmations
+                )
                 pending = result[~result["Case type"].str.startswith("Resolved / History")]
                 historical = result[result["Case type"].str.startswith("Resolved / History")]
+                try:
+                    confirmed = checked_identifications(result)
+                    existing = read_confirmations()["records"]
+                    already = all(rid in existing for rid in confirmed)
+                    displayed = status_rows(pending)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    confirmed = None
+                    already = False
+                    displayed = pending
+                    st.error(f"Owner-confirmed receipt identity check blocked: {exc}")
                 c1, c2, c3 = st.columns(3)
-                c1.metric("Pending payer identities", len(pending))
+                c1.metric("Payer identity records awaiting save", 0 if already else len(pending))
                 c2.metric("Returned cheques in history", len(historical))
                 c3.metric("New rent postings", 0)
-                st.markdown("**Action required — pending payer identity confirmation**")
+                st.markdown("**Payer identifications already confirmed by owner**")
                 if len(pending):
-                    st.dataframe(pending, hide_index=True, width="stretch")
-                else:
-                    st.success("No new payer identity questions.")
+                    st.dataframe(displayed, hide_index=True, width="stretch")
+                if confirmed is not None:
+                    st.caption(
+                        "Linet: 14 Oct and 10 Nov 2025, KSh 25,000 each. "
+                        "Patricia: 13 Nov 2025, KSh 25,000. "
+                        "Payer identity only; rent period and allocation NOT approved."
+                    )
+                    if already:
+                        st.success("Three payer identities recorded in local evidence. No more action or duplicate save.")
+                    elif st.button(
+                        "Save three confirmed payer identities (no rent posting)",
+                        key="gs04h_save_confirmed_identities"
+                    ):
+                        try:
+                            n = save_identifications(confirmed)
+                        except (ValueError, OSError) as exc:
+                            st.error(f"Identity evidence not saved: {exc}")
+                        else:
+                            st.success(f"Recorded {n} owner-confirmed payer identities. No rental allocations created.")
+                            st.rerun()
                 with st.expander("Resolved / History — returned original cheques", expanded=False):
                     if len(historical):
                         st.dataframe(historical, hide_index=True, width="stretch")
