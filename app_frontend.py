@@ -1989,7 +1989,12 @@ elif module == "eTIMS Tax Invoices & Bank Statements":
 
 elif module == "Section 04 · Permanent Reconciliation Register":
   from section04_streamlit_ui import render_section_04
-  render_section_04(original_bank_frame=backend.df_bank_unfiltered)
+  render_section_04(
+      original_bank_frame=backend.df_bank_unfiltered,
+      tenancy_frame=backend.df_tenants,
+      period_start=backend.statement_start_date,
+      period_end=backend.statement_end_date,
+  )
 
 elif module == "Bank Statement Audit":
   st.subheader("🏦 KCB Bank Statement Audit & Reconciliation")
