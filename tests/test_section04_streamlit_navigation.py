@@ -20,6 +20,7 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('original_bank_frame=backend.df_bank_unfiltered', source)
         self.assertIn('tenancy_frame=backend.df_tenants', source)
         self.assertIn('period_start=backend.statement_start_date', source)
+        self.assertIn('arrears_report=backend.tenancy_turnover_report', source)
         ast.parse(source)
 
     def test_tabs_and_read_only_contract(self):
@@ -32,7 +33,7 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04E · Recognize prior bank reviews"', source)
         self.assertIn('"04F · Credit screening"', source)
         self.assertIn('"04G · Tenant evidence matching"', source)
-        self.assertIn('match_tenancy_candidates(screened, register)', source)
+        self.assertIn('compare_existing_arrears_classification(screened, register, credits)', source)
         self.assertIn('screen_unreviewed_credits(original_bank_frame, recognized, cheques)', source)
         self.assertIn("prepare_import_preview(root, backup, manifest_path)", source)
         self.assertIn('summarize(root, backup)', source)
