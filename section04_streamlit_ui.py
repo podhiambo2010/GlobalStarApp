@@ -24,7 +24,7 @@ def _show_table_rows(rows, empty_message):
         st.success(empty_message)
 
 
-def render_section_04(root=".", original_bank_frame=None):
+def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, period_start=None, period_end=None):
     st.header("Section 04 — Permanent Reconciliation Register")
     st.caption(
         "Read-only visibility into earlier work. Existing tenancy decisions, "
@@ -35,10 +35,11 @@ def render_section_04(root=".", original_bank_frame=None):
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
-        "04E · Recognize prior bank reviews", "04F · Credit screening"
+        "04E · Recognize prior bank reviews", "04F · Credit screening",
+        "04G · Tenant evidence matching"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -348,4 +349,65 @@ def render_section_04(root=".", original_bank_frame=None):
                     "The Section 04E action count includes possible non-rent credits. "
                     "Only original KCB evidence and existing Supabase history were consulted. "
                     "No data or ledger records were altered."
+                )
+
+    with tab_g:
+        st.subheader("04G · Tenancy and payment evidence matching")
+        st.caption(
+            "Compare unclassified incoming credits with the tenancy-history "
+            "register and occupancy dates. Suggestions never become approved rent "
+            "allocations automatically. The payment purpose and rental period remain unverified."
+        )
+        if original_bank_frame is None or tenancy_frame is None or period_start is None or period_end is None:
+            st.warning("The KCB statement and tenancy-history register are both required.")
+        elif st.button("Match unclassified credits to tenancy evidence (READ ONLY)", key="gs04g_match"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04_live_database_status import read_review_evidence, read_cheque_evidence
+                from section04e_bank_recognition import recognize_prior_evidence
+                from section04f_credit_screening import screen_unreviewed_credits
+                from section04g_tenancy_candidates import match_tenancy_candidates
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                decisions = read_review_evidence(dsn)
+                cheques = read_cheque_evidence(dsn)
+                recognized = recognize_prior_evidence(original_bank_frame, decisions)
+                screened = screen_unreviewed_credits(original_bank_frame, recognized, cheques)
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                suggestions = match_tenancy_candidates(screened, register)
+                st.session_state["gs04g_results"] = suggestions
+                st.session_state["gs04g_statement_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            except Exception as exc:
+                st.session_state.pop("gs04g_results", None)
+                st.session_state.pop("gs04g_statement_ids", None)
+                st.error(f"Read-only tenancy matching blocked ({type(exc).__name__}): {exc}")
+        if original_bank_frame is not None and "gs04g_results" in st.session_state:
+            current_ids = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            if current_ids != st.session_state.get("gs04g_statement_ids", []):
+                st.warning("The bank statement has changed; match again before using these results.")
+            else:
+                from section04g_tenancy_candidates import candidate_groups
+                results = st.session_state["gs04g_results"]
+                groups = candidate_groups(results)
+                cols = st.columns(3)
+                for col, (label, frame) in zip(cols, groups.items()):
+                    col.metric(label, len(frame))
+                st.info(
+                    "A recognized tenant name is NOT an allocation. Review the payer "
+                    "and period, including whether the payment is a deposit or advance rent."
+                )
+                chosen = st.selectbox(
+                    "Show tenancy matching results",
+                    ["All unclassified credits", "Strong tenant candidates",
+                     "Ambiguous tenant candidates", "Unidentified receipts"],
+                    key="gs04g_filter",
+                )
+                selected = results if chosen == "All unclassified credits" else groups[chosen]
+                if selected.empty:
+                    st.info("No entries in this category.")
+                else:
+                    st.dataframe(selected, hide_index=True, width="stretch")
+                st.caption(
+                    "Tenant matching reads only the local tenancy-history workbook "
+                    "and restricted Supabase evidence. It does not save JSON changes, "
+                    "link bank movements, determine rent periods or post rent."
                 )
