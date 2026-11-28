@@ -548,7 +548,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             "Read-only audit of the actual financial destination and duplicate-posting "
             "safeguards. Existing Mash/Dreamline approvals are reused unchanged."
         )
-        if st.button("Audit financial ledger destinations (READ ONLY)", key="gs04j_preflight"):
+        if st.button("Audit financial ledger destinations (READ ONLY)", key="gs04j_audit_button"):
             try:
                 from section04_live_database_status import read_cheque_evidence, read_evidence_counts
                 from section04i_posting_readiness import cheque_posting_readiness
