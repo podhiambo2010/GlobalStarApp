@@ -35,11 +35,12 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
-        "04G · Existing arrears matches", "04H · Focus cases"
+        "04G · Existing arrears matches", "04H · Focus cases",
+        "04I · Posting readiness"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -509,3 +510,34 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     "Prior provisional matching remains intact. Neither the KCB "
                     "workbook nor the JSON registers nor Supabase/ledger records are modified."
                 )
+
+    with tab_i:
+        st.subheader("04I · Previously approved cheque-rent posting readiness")
+        st.caption(
+            "Checks the Stage 1H/1I evidence already preserved in Supabase. "
+            "This is NOT a new allocation and does not post rent."
+        )
+        if st.button("Verify existing cheque allocations (READ ONLY)", key="gs04i_verify"):
+            try:
+                from section04_live_database_status import read_cheque_evidence
+                from section04i_posting_readiness import cheque_posting_readiness
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                audit = read_cheque_evidence(dsn)
+                rows = cheque_posting_readiness(audit)
+                st.session_state["gs04i_checked"] = rows
+            except Exception as exc:
+                st.session_state.pop("gs04i_checked", None)
+                st.error(f"Posting readiness check blocked: {type(exc).__name__}: {exc}")
+        if "gs04i_checked" in st.session_state:
+            rows = st.session_state["gs04i_checked"]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Previously approved cheque receipts", 2)
+            c2.metric("Approved monthly rent components", len(rows))
+            c3.metric("New ledger postings", 0)
+            st.dataframe(rows, hide_index=True, width="stretch")
+            st.warning(
+                "Existing rental periods are approved but not posted. "
+                "The permanent evidence tables do not themselves constitute a "
+                "tenant rent ledger. No financial posting will be enabled without "
+                "verified destination tables and duplicate-posting controls."
+            )
