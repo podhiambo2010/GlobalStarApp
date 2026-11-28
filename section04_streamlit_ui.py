@@ -35,12 +35,12 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
         "04G · Existing arrears matches", "04H · Focus cases",
-        "04I · Posting readiness"
+        "04I · Posting readiness", "04J · Ledger preflight"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -540,4 +540,40 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "The permanent evidence tables do not themselves constitute a "
                 "tenant rent ledger. No financial posting will be enabled without "
                 "verified destination tables and duplicate-posting controls."
+            )
+
+    with tab_j:
+        st.subheader("04J · Financial-ledger integration preflight")
+        st.caption(
+            "Read-only audit of the actual financial destination and duplicate-posting "
+            "safeguards. Existing Mash/Dreamline approvals are reused unchanged."
+        )
+        if st.button("Audit financial ledger destinations (READ ONLY)", key="gs04j_preflight"):
+            try:
+                from section04_live_database_status import read_cheque_evidence, read_evidence_counts
+                from section04i_posting_readiness import cheque_posting_readiness
+                from section04j_ledger_preflight import ledger_preflight
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                audit = read_cheque_evidence(dsn)
+                months = cheque_posting_readiness(audit)
+                live = read_evidence_counts(dsn)
+                report = ledger_preflight(months, live["counts"])
+                st.session_state["gs04j_preflight"] = report
+            except Exception as exc:
+                st.session_state.pop("gs04j_preflight", None)
+                st.error(f"Posting preflight blocked ({type(exc).__name__}): {exc}")
+        report = st.session_state.get("gs04j_preflight")
+        if report:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Previously approved cheques", report["approved_receipts"])
+            c2.metric("Approved rent (KSh)", f"{float(report['approved_amount_ksh']):,.0f}")
+            c3.metric("New postings", 0)
+            st.markdown("**Ledger readiness and duplicate-posting controls**")
+            st.dataframe(report["checks"], hide_index=True, width="stretch")
+            st.markdown("**Four previously approved rental components — no new allocations**")
+            st.dataframe(report["preview"], hide_index=True, width="stretch")
+            st.warning(
+                "Financial posting remains blocked. Source evidence is not equivalent "
+                "to a validated tenant ledger; unpopulated local tables do not establish "
+                "that another financial system has no prior posting."
             )
