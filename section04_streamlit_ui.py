@@ -24,7 +24,7 @@ def _show_table_rows(rows, empty_message):
         st.success(empty_message)
 
 
-def render_section_04(root="."):
+def render_section_04(root=".", original_bank_frame=None):
     st.header("Section 04 — Permanent Reconciliation Register")
     st.caption(
         "Read-only visibility into earlier work. Existing tenancy decisions, "
@@ -35,9 +35,10 @@ def render_section_04(root="."):
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
-        "04C · Database readiness", "04D · Import preview"
+        "04C · Database readiness", "04D · Import preview",
+        "04E · Recognize prior bank reviews"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -235,3 +236,53 @@ def render_section_04(root="."):
             "No database import button is provided. The SQL is prepared for separate "
             "review and controlled execution; no bank transactions or rent-ledger balances are written."
         )
+
+    with tab_e:
+        st.subheader("04E · Recognize reviewed bank transactions")
+        st.caption(
+            "Compare the currently uploaded KCB statement with permanent Supabase "
+            "history. Exact row identities can be marked resolved. A bank reference "
+            "on its own is only a candidate; it cannot automatically assign or exclude a payment."
+        )
+        if original_bank_frame is None:
+            st.warning("Upload a KCB statement before comparing previous bank decisions.")
+        elif st.button("Compare current statement with permanent register (READ ONLY)",
+                       key="gs04e_compare"):
+            try:
+                from section04_live_database_status import read_review_evidence
+                from section04e_bank_recognition import recognize_prior_evidence
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                decisions = read_review_evidence(dsn)
+                results = recognize_prior_evidence(original_bank_frame, decisions)
+                st.session_state["gs04e_results"] = results
+                st.session_state["gs04e_statement_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            except Exception as exc:
+                st.session_state.pop("gs04e_results", None)
+                st.session_state.pop("gs04e_statement_ids", None)
+                st.error(f"Read-only comparison blocked ({type(exc).__name__}): {exc}")
+        if original_bank_frame is not None and "gs04e_results" in st.session_state:
+            current_ids = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            if current_ids != st.session_state.get("gs04e_statement_ids", []):
+                st.warning("The loaded statement has changed. Compare again to refresh the results.")
+            else:
+                from section04e_bank_recognition import recognition_groups
+                results = st.session_state["gs04e_results"]
+                groups = recognition_groups(results)
+                counts = st.columns(4)
+                for col, (name, subset) in zip(counts, groups.items()):
+                    col.metric(name, len(subset))
+                status = st.selectbox(
+                    "Show reconciliation category",
+                    ["Action required", "Identity verification", "Reference candidates", "Resolved / History", "All rows"],
+                    key="gs04e_show_category",
+                )
+                selected = results if status == "All rows" else groups[status]
+                if selected.empty:
+                    st.info("No bank transactions in this category for the uploaded statement.")
+                else:
+                    st.dataframe(selected, hide_index=True, width="stretch")
+                st.caption(
+                    "This comparison does not update uploaded bank data, JSON decisions, "
+                    "database links or rent accounts. Identical repeated bank rows require "
+                    "identity verification before they can be treated as resolved."
+                )
