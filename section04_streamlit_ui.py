@@ -10,6 +10,7 @@ import streamlit as st
 
 from section04a_evidence_audit import summarize
 from section04b_staging_manifest import build_manifest
+from section04d_import_preview import prepare_import_preview
 
 DEFAULT_BACKUP = Path(r"D:\Projects\GlobalStarApp_Backup_20261126")
 MANIFEST_FILE = "GSIL_Section04B_staging_manifest.json"
@@ -33,9 +34,9 @@ def render_section_04(root="."):
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c = st.tabs([
+    tab_a, tab_b, tab_c, tab_d = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
-        "04C · Database readiness"
+        "04C · Database readiness", "04D · Import preview"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -131,5 +132,50 @@ def render_section_04(root="."):
             {"Table": "reconciliation_movement_links", "Purpose": "Verified bank-row links"},
         ]), hide_index=True, width="stretch")
         st.warning("Database status shown here is the verified Section 04C setup, not a live connection test. Do not interpret it as evidence import completion.")
-        st.markdown("**04D · Controlled import**")
-        st.info("Not started. Historical import requires verification and separate authorization. The existing app database connection remains read-only.")
+        st.caption("Import preview and controls are available under the separate 04D tab.")
+
+    with tab_d:
+        st.subheader("04D · Controlled historical import — verification only")
+        st.warning(
+            "No database import is enabled. This checks all preserved records "
+            "against their original source file hashes and converts them into "
+            "a proposed, non-posting import plan."
+        )
+        manifest_path = backup / MANIFEST_FILE
+        st.caption(f"Protected manifest: {manifest_path.name}")
+        if st.button("Verify 131 records for controlled import (NO WRITES)",
+                     key="gs04d_verify_import"):
+            try:
+                preview = prepare_import_preview(root, backup, manifest_path)
+            except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+                st.session_state.pop("gs04d_verified_preview", None)
+                st.error(f"Import preview blocked: {exc}")
+            else:
+                st.session_state["gs04d_verified_preview"] = {
+                    "source_count": preview["source_count"],
+                    "evidence_record_count": preview["evidence_record_count"],
+                    "pending_cheque_count": preview["pending_cheque_count"],
+                    "decision_classes": preview["decision_classes"],
+                    "source_files": preview["source_files"],
+                    "state": preview["state"],
+                }
+        summary = st.session_state.get("gs04d_verified_preview")
+        if summary:
+            st.success("Source fingerprints and decision histories agree with the saved manifest.")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Verified source registers", summary["source_count"])
+            c2.metric("Evidence records proposed", summary["evidence_record_count"])
+            c3.metric("Cheque allocations unposted", summary["pending_cheque_count"])
+            st.markdown("**Decision classes — historical evidence only**")
+            st.dataframe(pd.DataFrame([
+                {"Decision category": kind.replace("_", " ").title(), "Evidence records": count}
+                for kind, count in sorted(summary["decision_classes"].items())
+            ]), hide_index=True, width="stretch")
+            st.markdown("**Sources with verified SHA-256 fingerprints**")
+            st.dataframe(pd.DataFrame(summary["source_files"])[
+                ["source_kind", "source_filename", "record_count", "sha256"]
+            ], hide_index=True, width="stretch")
+        st.caption(
+            "No import button is provided. No Supabase data, bank transactions, "
+            "tenant allocations or rent-ledger balances are written."
+        )
