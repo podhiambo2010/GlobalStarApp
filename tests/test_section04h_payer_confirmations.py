@@ -54,6 +54,18 @@ class IdentityEvidenceTests(unittest.TestCase):
             rows = status_rows(_focus().iloc[:3], path)
             self.assertTrue(rows["Identity status"].eq("RESOLVED / HISTORY").all())
 
+    def test_datetime_dates_match_original_bank_evidence(self):
+        frame = _focus()
+        frame["Transaction date"] = frame["Transaction date"].map(
+            lambda x: pd.to_datetime(x, format="%d.%m.%Y")
+        )
+        verified = checked_identifications(frame)
+        self.assertEqual(len(verified), 3)
+        self.assertEqual(
+            sorted(x["payer_name_confirmed"] for x in verified.values()),
+            ["Linet", "Linet", "Patricia"],
+        )
+
     def test_bank_amount_or_date_change_blocks(self):
         frame = _focus()
         frame.loc[frame["Bank row ID"] == "patricia:1", "Money in (KSh)"] = 30000
