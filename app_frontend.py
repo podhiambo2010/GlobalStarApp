@@ -1994,6 +1994,7 @@ elif module == "Section 04 · Permanent Reconciliation Register":
       tenancy_frame=backend.df_tenants,
       period_start=backend.statement_start_date,
       period_end=backend.statement_end_date,
+      arrears_report=backend.tenancy_turnover_report,
   )
 
 elif module == "Bank Statement Audit":
