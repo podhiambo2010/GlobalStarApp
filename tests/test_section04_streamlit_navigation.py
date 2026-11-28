@@ -17,7 +17,9 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"Section 04 · Permanent Reconciliation Register",', source)
         self.assertIn('elif module == "Section 04 · Permanent Reconciliation Register":', source)
         self.assertIn('from section04_streamlit_ui import render_section_04', source)
-        self.assertIn('render_section_04(original_bank_frame=backend.df_bank_unfiltered)', source)
+        self.assertIn('original_bank_frame=backend.df_bank_unfiltered', source)
+        self.assertIn('tenancy_frame=backend.df_tenants', source)
+        self.assertIn('period_start=backend.statement_start_date', source)
         ast.parse(source)
 
     def test_tabs_and_read_only_contract(self):
@@ -29,6 +31,8 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04D · Import preview"', source)
         self.assertIn('"04E · Recognize prior bank reviews"', source)
         self.assertIn('"04F · Credit screening"', source)
+        self.assertIn('"04G · Tenant evidence matching"', source)
+        self.assertIn('match_tenancy_candidates(screened, register)', source)
         self.assertIn('screen_unreviewed_credits(original_bank_frame, recognized, cheques)', source)
         self.assertIn("prepare_import_preview(root, backup, manifest_path)", source)
         self.assertIn('summarize(root, backup)', source)
