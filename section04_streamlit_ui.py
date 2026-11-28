@@ -24,7 +24,7 @@ def _show_table_rows(rows, empty_message):
         st.success(empty_message)
 
 
-def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, period_start=None, period_end=None):
+def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, period_start=None, period_end=None, arrears_report=None):
     st.header("Section 04 — Permanent Reconciliation Register")
     st.caption(
         "Read-only visibility into earlier work. Existing tenancy decisions, "
@@ -352,28 +352,29 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 )
 
     with tab_g:
-        st.subheader("04G · Tenancy and payment evidence matching")
+        st.subheader("04G · Existing Arrears Payment Reminders classifications")
         st.caption(
-            "Compare unclassified incoming credits with the tenancy-history "
-            "register and occupancy dates. Suggestions never become approved rent "
-            "allocations automatically. The payment purpose and rental period remain unverified."
+            "Reuse earlier Python-script matching and prior review decisions from "
+            "Arrears Payment Reminders, without running a different name matcher. "
+            "Already identified but unapproved receipts remain provisional."
         )
-        if original_bank_frame is None or tenancy_frame is None or period_start is None or period_end is None:
-            st.warning("The KCB statement and tenancy-history register are both required.")
-        elif st.button("Match unclassified credits to tenancy evidence (READ ONLY)", key="gs04g_match"):
+        if original_bank_frame is None or arrears_report is None:
+            st.warning("The KCB statement and existing arrears-review report are both required.")
+        elif st.button("Reuse existing arrears classifications (READ ONLY)", key="gs04g_match"):
             try:
-                from tenancy_turnover_v1 import tenancy_register
                 from section04_live_database_status import read_review_evidence, read_cheque_evidence
                 from section04e_bank_recognition import recognize_prior_evidence
                 from section04f_credit_screening import screen_unreviewed_credits
-                from section04g_tenancy_candidates import match_tenancy_candidates
+                from section04g_arrears_bridge import compare_existing_arrears_classification
                 dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
                 decisions = read_review_evidence(dsn)
                 cheques = read_cheque_evidence(dsn)
                 recognized = recognize_prior_evidence(original_bank_frame, decisions)
                 screened = screen_unreviewed_credits(original_bank_frame, recognized, cheques)
-                register = tenancy_register(tenancy_frame, period_start, period_end)
-                suggestions = match_tenancy_candidates(screened, register)
+                if arrears_report is None:
+                    raise ValueError("Existing Arrears Payment Reminders report is not connected")
+                register, credits = arrears_report()
+                suggestions = compare_existing_arrears_classification(screened, register, credits)
                 st.session_state["gs04g_results"] = suggestions
                 st.session_state["gs04g_statement_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
             except Exception as exc:
@@ -385,20 +386,24 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             if current_ids != st.session_state.get("gs04g_statement_ids", []):
                 st.warning("The bank statement has changed; match again before using these results.")
             else:
-                from section04g_tenancy_candidates import candidate_groups
+                from section04g_arrears_bridge import arrears_bridge_groups
                 results = st.session_state["gs04g_results"]
-                groups = candidate_groups(results)
+                groups = arrears_bridge_groups(results)
                 cols = st.columns(3)
-                for col, (label, frame) in zip(cols, groups.items()):
-                    col.metric(label, len(frame))
+                cols[0].metric("Credits linked to earlier classifications",
+                    len(results) - len(groups["Outside existing arrears credit set"]))
+                cols[1].metric("Previously identified — not approved",
+                    len(groups["Automatically identified — not approved"]))
+                cols[2].metric("Still needs manual review",
+                    len(groups["Needs manual review"]))
                 st.info(
-                    "A recognized tenant name is NOT an allocation. Review the payer "
-                    "and period, including whether the payment is a deposit or advance rent."
+                    "The older Arrears Payment Reminders mapping is reused unchanged. "
+                    "Provisional identifications are NOT approved rent allocations, "
+                    "and no receipt is reassigned or posted by this comparison."
                 )
                 chosen = st.selectbox(
-                    "Show tenancy matching results",
-                    ["All unclassified credits", "Strong tenant candidates",
-                     "Ambiguous tenant candidates", "Unidentified receipts"],
+                    "Show existing arrears-review classification",
+                    ["All unclassified credits"] + list(groups),
                     key="gs04g_filter",
                 )
                 selected = results if chosen == "All unclassified credits" else groups[chosen]
@@ -407,7 +412,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 else:
                     st.dataframe(selected, hide_index=True, width="stretch")
                 st.caption(
-                    "Tenant matching reads only the local tenancy-history workbook "
-                    "and restricted Supabase evidence. It does not save JSON changes, "
-                    "link bank movements, determine rent periods or post rent."
+                    "This view reuses backend.tenancy_turnover_report(), the same "
+                    "script run by Arrears Payment Reminders. It does not create "
+                    "new tenant matches, save JSON changes or post rent."
                 )
