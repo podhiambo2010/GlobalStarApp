@@ -440,7 +440,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 screened = screen_unreviewed_credits(original_bank_frame, recognized, cheques)
                 register, credits = arrears_report()
                 previous = compare_existing_arrears_classification(screened, register, credits)
-                focus = pending_case_review(previous, processed_bank_frame)
+                focus = pending_case_review(previous, processed_bank_frame, cheques)
                 st.session_state["gs04h_focus_results"] = focus
                 st.session_state["gs04h_focus_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
             except Exception as exc:
@@ -452,16 +452,22 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 st.warning("Statement changed; re-run read-only inspection.")
             else:
                 result = st.session_state["gs04h_focus_results"]
-                previously_pending = int(result["Case type"].isin(["Needs manual review", "Needs identity verification"]).sum())
-                eligibility = int((result["Case type"] == "Outside existing arrears credit set").sum())
+                pending = result[~result["Case type"].str.startswith("Resolved / History")]
+                historical = result[result["Case type"].str.startswith("Resolved / History")]
                 c1, c2, c3 = st.columns(3)
-                c1.metric("Earlier manual-review cases", previously_pending)
-                c2.metric("Eligibility exceptions", eligibility)
-                c3.metric("Total focus cases", len(result))
-                if len(result):
-                    st.dataframe(result, hide_index=True, width="stretch")
+                c1.metric("Pending payer identities", len(pending))
+                c2.metric("Returned cheques in history", len(historical))
+                c3.metric("New rent postings", 0)
+                st.markdown("**Action required — pending payer identity confirmation**")
+                if len(pending):
+                    st.dataframe(pending, hide_index=True, width="stretch")
                 else:
-                    st.success("No unresolved cases in the loaded statement under this evidence screen.")
+                    st.success("No new payer identity questions.")
+                with st.expander("Resolved / History — returned original cheques", expanded=False):
+                    if len(historical):
+                        st.dataframe(historical, hide_index=True, width="stretch")
+                    else:
+                        st.info("No original returned cheques in the uploaded statement.")
                 st.caption(
                     "Prior provisional matching remains intact. Neither the KCB "
                     "workbook nor the JSON registers nor Supabase/ledger records are modified."
