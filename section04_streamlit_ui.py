@@ -1,0 +1,135 @@
+"""Streamlit Section 04: source-preserving evidence and import readiness.
+
+No JSON writes, database writes, reconciliation approvals or ledger posting.
+"""
+import json
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from section04a_evidence_audit import summarize
+from section04b_staging_manifest import build_manifest
+
+DEFAULT_BACKUP = Path(r"D:\Projects\GlobalStarApp_Backup_20261126")
+MANIFEST_FILE = "GSIL_Section04B_staging_manifest.json"
+
+
+def _show_table_rows(rows, empty_message):
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    else:
+        st.success(empty_message)
+
+
+def render_section_04(root="."):
+    st.header("Section 04 — Permanent Reconciliation Register")
+    st.caption(
+        "Read-only visibility into earlier work. Existing tenancy decisions, "
+        "receipt splits, cheque approvals and source JSON remain unchanged. "
+        "This page does not import to Supabase or post rent."
+    )
+    backup = Path(st.text_input(
+        "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
+    )).expanduser()
+    root = Path(root)
+    tab_a, tab_b, tab_c = st.tabs([
+        "04A · Evidence verification", "04B · Consolidated staging",
+        "04C · Database readiness"
+    ])
+    with tab_a:
+        st.subheader("04A · Verify prior reviews and source audit")
+        try:
+            report = summarize(root, backup)
+        except (ValueError, OSError, TypeError, KeyError) as exc:
+            st.error(f"Source evidence unavailable or invalid: {exc}")
+            st.info("Nothing has been reset, migrated or posted.")
+        else:
+            cols = st.columns(4)
+            cols[0].metric("Individual review decisions", report["live_decisions"])
+            cols[1].metric("Historical audit events", report["audit_events"])
+            cols[2].metric("Verified split receipts", report["split_receipt_audit_ids_verified_in_split_register"])
+            cols[3].metric("Approved cheques pending posting", report["latest_unposted_allocation_count"])
+            if report["status"] == "EVIDENCE_INVENTORIED_NOT_AUTHORIZED_FOR_MIGRATION":
+                st.success("Evidence inventory verified. No decision conflicts or missing audit identities.")
+            else:
+                st.warning("The evidence inventory requires investigation before any database import.")
+            st.caption("The archived and live decisions are compared by bank-row identity and exact stored contents, not by reference alone.")
+            st.dataframe(pd.DataFrame([
+                {"Check": "Live review IDs", "Result": report["live_decisions"]},
+                {"Check": "Archived review IDs", "Result": report["archived_decisions"]},
+                {"Check": "Conflicting reviews", "Result": len(report["content_conflicts_for_shared_ids"])},
+                {"Check": "Missing review audit identities", "Result": len(report["audit_ids_not_in_live_register"])},
+                {"Check": "Split register entries", "Result": report["receipt_split_records"]},
+                {"Check": "Split audit IDs not in split register", "Result": len(report["split_receipt_audit_ids_missing_split_register"])},
+                {"Check": "Cheque clearance history events", "Result": report["cheque_clearance_history_events"]},
+                {"Check": "Cheque allocation history events", "Result": report["cheque_allocation_history_events"]},
+            ]), hide_index=True, width="stretch")
+            with st.expander("Inspect discrepancies (read-only)"):
+                for label, key in [
+                    ("Review content conflicts", "content_conflicts_for_shared_ids"),
+                    ("Reviews only in live register", "only_in_live"),
+                    ("Reviews only in archive", "only_in_archive"),
+                    ("Non-split audit IDs not in review register", "audit_ids_not_in_live_register"),
+                    ("Split audits not in split register", "split_receipt_audit_ids_missing_split_register"),
+                    ("Split rows without audit", "split_register_ids_without_split_audit"),
+                ]:
+                    values = report[key]
+                    st.write(f"**{label}:** {len(values)}")
+                    if values:
+                        st.code("\n".join(str(v) for v in values))
+    with tab_b:
+        st.subheader("04B · Historical decisions consolidated")
+        existing = backup / MANIFEST_FILE
+        if existing.is_file():
+            try:
+                document = json.loads(existing.read_text(encoding="utf-8-sig"))
+                if document.get("mode") != "SECTION_04B_READ_ONLY_STAGING_MANIFEST":
+                    raise ValueError("Unexpected manifest type")
+                if not isinstance(document.get("staging_events"), list):
+                    raise ValueError("Manifest lacks evidence events")
+                counts = document.get("staging_event_counts", {})
+                st.info(f"Previously saved staging preview: {existing.name}")
+                st.metric("Staged evidence records (not yet imported)", len(document["staging_events"]))
+                st.dataframe(pd.DataFrame([
+                    {"Evidence class": k.replace("_", " ").title(), "Records": v}
+                    for k, v in sorted(counts.items())
+                ]), hide_index=True, width="stretch")
+                st.caption(
+                    "Current review snapshots and their audit-history events are different evidence layers. "
+                    "They are not duplicate bank payments."
+                )
+                allocations = document.get("approved_allocations_still_unposted", [])
+                st.markdown("**Approved cheque allocations — ledger posting pending**")
+                _show_table_rows([{
+                    "Cheque": e.get("cheque_number"),
+                    "Amount (KSh)": e.get("approved_allocation_ksh"),
+                    "Status": e.get("posting_state"),
+                    "Periods": ", ".join(str(p.get("rent_period")) for p in e.get("periods", [])),
+                } for e in allocations], "No unposted cheque approvals reported.")
+            except (ValueError, OSError, TypeError, KeyError) as exc:
+                st.error(f"Saved staging preview cannot be trusted: {exc}")
+        else:
+            st.info("No Section 04B manifest found in the selected backup folder.")
+        if st.button("Recheck current evidence (preview only)", key="gs04_preview"):
+            try:
+                fresh = build_manifest(root, backup)
+                st.success(f"Verified {len(fresh['staging_events'])} evidence records. No files or database rows changed.")
+                st.dataframe(pd.DataFrame([
+                    {"Evidence class": k.replace("_", " ").title(), "Records": v}
+                    for k, v in sorted(fresh["staging_event_counts"].items())
+                ]), hide_index=True, width="stretch")
+            except (ValueError, OSError, TypeError, KeyError) as exc:
+                st.error(f"Preview blocked: {exc}")
+        st.caption("No save, import, allocation or posting action is available on this page.")
+    with tab_c:
+        st.subheader("04C · Supabase evidence register")
+        st.success("Three restricted evidence tables created in gs_streamlit_v1; no historical records imported.")
+        st.dataframe(pd.DataFrame([
+            {"Table": "reconciliation_evidence_sources", "Purpose": "Original source fingerprints"},
+            {"Table": "reconciliation_decision_events", "Purpose": "Historical decisions and amendments"},
+            {"Table": "reconciliation_movement_links", "Purpose": "Verified bank-row links"},
+        ]), hide_index=True, width="stretch")
+        st.warning("Database status shown here is the verified Section 04C setup, not a live connection test. Do not interpret it as evidence import completion.")
+        st.markdown("**04D · Controlled import**")
+        st.info("Not started. Historical import requires verification and separate authorization. The existing app database connection remains read-only.")
