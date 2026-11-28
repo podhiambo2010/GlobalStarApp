@@ -239,6 +239,7 @@ def render_section_04(root=".", original_bank_frame=None):
 
     with tab_e:
         st.subheader("04E · Recognize reviewed bank transactions")
+        st.info("Only unmatched incoming credits are candidates for rental review. Outgoing transfers, bank charges and zero-value opening entries appear under Bank information, not Action required.")
         st.caption(
             "Compare the currently uploaded KCB statement with permanent Supabase "
             "history. Exact row identities can be marked resolved. A bank reference "
@@ -268,12 +269,12 @@ def render_section_04(root=".", original_bank_frame=None):
                 from section04e_bank_recognition import recognition_groups
                 results = st.session_state["gs04e_results"]
                 groups = recognition_groups(results)
-                counts = st.columns(4)
+                counts = st.columns(len(groups))
                 for col, (name, subset) in zip(counts, groups.items()):
                     col.metric(name, len(subset))
                 status = st.selectbox(
                     "Show reconciliation category",
-                    ["Action required", "Identity verification", "Reference candidates", "Resolved / History", "All rows"],
+                    ["Action required", "Identity verification", "Reference candidates", "Resolved / History", "Bank information", "All rows"],
                     key="gs04e_show_category",
                 )
                 selected = results if status == "All rows" else groups[status]
