@@ -60,7 +60,9 @@ class ScreeningTests(unittest.TestCase):
         events[0]["decision_payload"]["amount_ksh"] = "29000.00"
         recognized = recognize_prior_evidence(bank, [])
         screened = screen_unreviewed_credits(bank, recognized, events)
-        self.assertEqual(screened.iloc[2]["Screening category"], "Cheque identity discrepancy")
+        cleared_id = bank_row_ids(bank)[2]
+        matching = screened.loc[screened["Bank_Row_ID"] == cleared_id, "Screening category"]
+        self.assertEqual(matching.tolist(), ["Cheque identity discrepancy"])
 
     def test_previously_resolved_receipt_not_rescreened(self):
         bank = example_bank()
