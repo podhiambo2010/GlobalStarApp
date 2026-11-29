@@ -58,6 +58,27 @@ class LedgerSourcePackageTests(unittest.TestCase):
         pd.testing.assert_frame_equal(x, x0)
         pd.testing.assert_frame_equal(b, b0)
 
+    def test_vacancy_remains_in_history_not_tenant_accounts(self):
+        x = master()
+        x.loc[0, "Tenant Name"] = "UNALLOCATED"
+        x.loc[0, "Tenancy_Status"] = "vacancy"
+        x.loc[0, "Lease_Date_Parsed"] = pd.NaT
+        p = build_ledger_source_package(x, bank(), "KCB-verified")
+        summary = ledger_source_summary(p)
+        self.assertEqual(summary["tenancies"], 31)
+        self.assertEqual(summary["tenant_accounts_to_stage"], 30)
+        self.assertEqual(summary["vacancy_history_only"], 1)
+        self.assertEqual(len(p["vacancy_history_only"]), 1)
+        self.assertFalse(any(r["status"] == "vacancy" for r in p["tenant_accounts_to_stage"]))
+
+    def test_zero_net_does_not_imply_zero_bank_balance(self):
+        p = build_ledger_source_package(master(), bank(), "KCB-verified")
+        self.assertFalse(ledger_source_summary(p)["net_zero_requires_balance_verification"])
+        b = bank()
+        b.loc[b["Bank_Row_ID"] == "row-cleared:1", "Money In Num"] = 0
+        p = build_ledger_source_package(master(), b, "KCB-verified")
+        self.assertTrue(ledger_source_summary(p)["net_zero_requires_balance_verification"])
+
     def test_reupload_same_source_package_is_identical(self):
         first = build_ledger_source_package(master(), bank(), "KCB-verified")
         second = build_ledger_source_package(master(), bank(), "KCB-verified")
