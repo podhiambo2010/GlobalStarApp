@@ -41,6 +41,30 @@ class LedgerReconciliationTests(unittest.TestCase):
         self.assertEqual(r["financial_ledger_status"],"NOT ESTABLISHED — NO RENT POSTED")
         self.assertFalse(r["identity_matches_are_postings"])
 
+    def test_39_audit_events_consolidate_into_19_source_rows(self):
+        args=data()
+        # 38 historical bank-row audit events, 1 reference-only hint.
+        for i, row in enumerate(args[1]):
+            row["historical_bank_row_id"] = f"original-row-{i % 19}" if i < 38 else None
+        groups=[]
+        for i in range(19):
+            groups.append({"historical_bank_row_id":f"original-row-{i}",
+                           "event_count":2})
+        output=summarize_linkage(*args, historical_groups=groups)
+        self.assertEqual(output["distinct_absent_bank_rows"],19)
+        self.assertEqual(output["reference_only_history_events"],1)
+        self.assertEqual(output["unmatched_historical_events"],39)
+        self.assertFalse(output["identity_matches_are_postings"])
+
+    def test_missing_historical_case_blocks(self):
+        args=data()
+        for i, row in enumerate(args[1]):
+            row["historical_bank_row_id"] = f"original-row-{i % 19}" if i < 38 else None
+        groups=[{"historical_bank_row_id":f"original-row-{i}","event_count":2}
+                for i in range(18)]
+        with self.assertRaisesRegex(ValueError,"Consolidated historical rows"):
+            summarize_linkage(*args,historical_groups=groups)
+
     def test_cheque_status_change_blocks(self):
         args=data()
         args[2][0]["posting_state"]="posted"
