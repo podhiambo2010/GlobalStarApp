@@ -42,6 +42,8 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04M · Rent charge evidence"', source)
         self.assertIn('"04N · Opening evidence"', source)
         self.assertIn('"04O · Opening-date bridge"', source)
+        self.assertIn('"04P · Historical KCB extension"', source)
+        self.assertIn("historical_extension_preview(", source)
         self.assertIn('preview_opening_bridge(', source)
         self.assertIn('read_04l_reconciliation(', source)
         self.assertNotIn('key="gs04l_reconciliation_result"', source)
