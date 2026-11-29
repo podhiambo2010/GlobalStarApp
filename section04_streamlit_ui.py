@@ -585,13 +585,34 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             "Reuses the existing 31 tenancy-history identities and original uploaded "
             "KCB bank movements. Includes outgoing movements and historically "
             "excluded transactions. No repeat matching, no allocation decisions, "
-            "and no database or ledger writes."
+            "and no writes by this preparation screen."
         )
         st.info(
-            "The current Supabase financial tables contain no imported tenancies "
-            "or bank movements. Build and validate the exact-source package first. "
-            "A snapshot hash is not proof of the original Excel file's bytes."
+            "The 04K source manifest has been imported to the permanent ledger source "
+            "tables. Use the live verification below to check Supabase counts. "
+            "Source import does not post rent; the snapshot hash is not the original Excel file hash."
         )
+        if st.button("Verify imported source records (READ ONLY)", key="gs04k_live_verify"):
+            try:
+                from section04_live_database_status import read_evidence_counts
+                state = read_evidence_counts(st.secrets.get("GS_V1_READONLY_DSN", ""))
+                counts = state["counts"]
+                st.session_state["gs04k_verified_counts"] = counts
+            except Exception as exc:
+                st.session_state.pop("gs04k_verified_counts", None)
+                st.error(f"Database source verification blocked ({type(exc).__name__}): {exc}")
+        saved_counts = st.session_state.get("gs04k_verified_counts")
+        if saved_counts:
+            a, b, c = st.columns(3)
+            a.metric("Tenant accounts stored", saved_counts["tenancies"])
+            b.metric("Bank movements stored", saved_counts["bank_movements"])
+            c.metric("Historical decisions preserved", saved_counts["reconciliation_decision_events"])
+            if (saved_counts["tenancies"] == 27
+                    and saved_counts["bank_movements"] == 455
+                    and saved_counts["reconciliation_decision_events"] == 131):
+                st.success("04K imported source counts agree with the approved manifest. No rent was posted.")
+            else:
+                st.warning("Imported source counts differ from the 04K baseline; investigate before posting.")
         account_key = st.text_input(
             "Confirmed bank account identifier for this source package",
             value="",
