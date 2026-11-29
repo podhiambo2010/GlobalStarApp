@@ -37,6 +37,8 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04H · Focus cases"', source)
         self.assertIn('"04I · Posting readiness"', source)
         self.assertIn('"04J · Ledger preflight"', source)
+        self.assertIn('"04K · Ledger sources"', source)
+        self.assertIn('build_ledger_source_package(', source)
         self.assertIn('key="gs04j_audit_button"', source)
         self.assertNotIn('key="gs04j_preflight"', source)
         self.assertIn('st.session_state["gs04j_preflight"] = report', source)
