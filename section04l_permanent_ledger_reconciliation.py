@@ -48,6 +48,32 @@ where s.source_kind='cheque_allocation'
 order by e.id
 """
 
+# Group audit/review/split evidence by the exact historical source row. This is
+# strictly an explanatory read-only view: absence is not a new review task.
+HISTORY_GROUP_SQL = f"""
+with absent as (
+ select s.source_kind,e.id as event_id,e.historical_bank_row_id,
+        e.bank_reference,e.decision_class,e.tenancy_id_as_reviewed,
+        e.reason
+ from "{SCHEMA}"."reconciliation_decision_events" e
+ join "{SCHEMA}"."reconciliation_evidence_sources" s on s.id=e.source_id
+ left join "{SCHEMA}"."bank_movements" b
+   on b.bank_account_key=%s and b.bank_statement_row_id=e.historical_bank_row_id
+ where b.id is null
+)
+select historical_bank_row_id,
+       count(*) as event_count,
+       count(*) filter(where source_kind='current_individual_review') as current_reviews,
+       count(*) filter(where source_kind='current_receipt_split') as current_splits,
+       count(*) filter(where source_kind='individual_review_audit') as historical_audits,
+       string_agg(distinct source_kind, ', ' order by source_kind) as evidence_layers,
+       string_agg(distinct nullif(bank_reference,''), ', ') as bank_references,
+       string_agg(distinct nullif(decision_class,''), ', ') as historical_decision_classes,
+       string_agg(distinct nullif(reason,''), ' | ') as stored_reasons
+from absent where historical_bank_row_id is not null
+group by historical_bank_row_id order by historical_bank_row_id
+"""
+
 LEDGER_SQL = f"""
 select (select count(*) from "{SCHEMA}"."allocation_reviews"),
        (select count(*) from "{SCHEMA}"."reconciliation_movement_links"),
@@ -56,7 +82,7 @@ select (select count(*) from "{SCHEMA}"."allocation_reviews"),
 """
 
 
-def summarize_linkage(rows, missing, cheques, ledger_counts):
+def summarize_linkage(rows, missing, cheques, ledger_counts, historical_groups=None):
     """Strictly interpret event-level evidence, never count it as posted payments."""
     historical = sum(int(r["historical_events"]) for r in rows)
     exact = sum(int(r["exact_row_events"]) for r in rows)
@@ -82,7 +108,19 @@ def summarize_linkage(rows, missing, cheques, ledger_counts):
         raise ValueError("Historical cheque identifiers changed")
     if ledger_counts["bank_movements"] != 455 or ledger_counts["tenant_accounts"] != 27:
         raise ValueError("Source ledger counts differ from verified 04K import")
+    if historical_groups is not None:
+        ids = {x["historical_bank_row_id"] for x in historical_groups}
+        source_ids = {x["historical_bank_row_id"] for x in missing
+                      if x["historical_bank_row_id"] is not None}
+        if len(ids) != len(historical_groups) or ids != source_ids:
+            raise ValueError("Consolidated historical rows do not match unmatched evidence")
+        if sum(int(x["event_count"]) for x in historical_groups) != sum(
+                x["historical_bank_row_id"] is not None for x in missing):
+            raise ValueError("Historical consolidated event count differs")
     return {
+        "historical_source_cases": historical_groups,
+        "distinct_absent_bank_rows": len(historical_groups) if historical_groups is not None else None,
+        "reference_only_history_events": sum(x["historical_bank_row_id"] is None for x in missing),
         "historical_events": historical,
         "exact_source_row_events": exact,
         "unmatched_historical_events": unmatched,
@@ -128,6 +166,15 @@ def read_04l_reconciliation(dsn, account_key="1285399528"):
                  "reason": h, "successful_credit_row_id": i}
                 for a,b,c,d,e,f,g,h,i in cur.fetchall()
             ]
+            cur.execute(HISTORY_GROUP_SQL, (account_key,))
+            history_groups = [
+                {"historical_bank_row_id": row[0], "event_count": int(row[1]),
+                 "current_reviews": int(row[2]), "current_splits": int(row[3]),
+                 "historical_audits": int(row[4]), "evidence_layers": row[5],
+                 "bank_references": row[6], "historical_decision_classes": row[7],
+                 "stored_reasons": row[8]}
+                for row in cur.fetchall()
+            ]
             cur.execute(CHEQUE_SQL, (account_key,))
             cheques = [
                 {"event_id": a, "cheque": b, "successful_credit_row_id": c,
@@ -142,4 +189,4 @@ def read_04l_reconciliation(dsn, account_key="1285399528"):
     return summarize_linkage(grouped, missing, cheques, {
         "allocation_reviews": allocations, "movement_links": links,
         "tenant_accounts": tenants, "bank_movements": movements
-    })
+    }, historical_groups=history_groups)
