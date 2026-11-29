@@ -35,12 +35,13 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
         "04G · Existing arrears matches", "04H · Focus cases",
-        "04I · Posting readiness", "04J · Ledger preflight"
+        "04I · Posting readiness", "04J · Ledger preflight",
+        "04K · Ledger sources"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -577,3 +578,75 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "to a validated tenant ledger; unpopulated local tables do not establish "
                 "that another financial system has no prior posting."
             )
+
+    with tab_k:
+        st.subheader("04K · Establish ledger source records")
+        st.caption(
+            "Reuses the existing 31 tenancy-history identities and original uploaded "
+            "KCB bank movements. Includes outgoing movements and historically "
+            "excluded transactions. No repeat matching, no allocation decisions, "
+            "and no database or ledger writes."
+        )
+        st.info(
+            "The current Supabase financial tables contain no imported tenancies "
+            "or bank movements. Build and validate the exact-source package first. "
+            "A snapshot hash is not proof of the original Excel file's bytes."
+        )
+        account_key = st.text_input(
+            "Confirmed bank account identifier for this source package",
+            value="",
+            placeholder="KCB account number shown on the uploaded statement",
+            key="gs04k_bank_account_key",
+        )
+        if st.button("Prepare tenancy and bank ledger sources (NO WRITES)",
+                     key="gs04k_build"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04k_ledger_source_package import (
+                    build_ledger_source_package, ledger_source_summary
+                )
+                if original_bank_frame is None or tenancy_frame is None:
+                    raise ValueError("Original KCB statement and tenancy master must both be loaded")
+                if period_start is None or period_end is None:
+                    raise ValueError("Statement date range is missing")
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                package = build_ledger_source_package(
+                    register, original_bank_frame, account_key
+                )
+                summary = ledger_source_summary(package)
+                st.session_state["gs04k_source_result"] = (package, summary)
+            except Exception as exc:
+                st.session_state.pop("gs04k_source_result", None)
+                st.error(f"Ledger source validation blocked: {type(exc).__name__}: {exc}")
+        report = st.session_state.get("gs04k_source_result")
+        if report:
+            package, summary = report
+            if str(account_key).strip() != package["bank_account_key"]:
+                st.warning("Bank account identifier changed; regenerate package.")
+            else:
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Historical tenancy records", summary["tenancies"])
+                c2.metric("Individual nonzero bank movements", summary["nonzero_movements"])
+                c3.metric("Zero-value bank rows left out", summary["zero_value_rows"])
+                st.caption(
+                    f"Bank credits: KSh {summary['bank_credits_ksh']}; "
+                    f"bank debits: KSh {summary['bank_debits_ksh']}; "
+                    f"net source movement: KSh {summary['net_bank_movement_ksh']}"
+                )
+                st.write("Snapshot fingerprint (SHA-256):", package["snapshot_sha256"])
+                st.dataframe(pd.DataFrame(package["tenancies"]), hide_index=True, width="stretch")
+                with st.expander("Inspect preserved individual bank movements"):
+                    st.dataframe(pd.DataFrame(package["bank_movements"]), hide_index=True, width="stretch")
+                st.download_button(
+                    "Download validated source manifest (JSON — NO DATABASE WRITES)",
+                    data=json.dumps(package, ensure_ascii=False, indent=2),
+                    file_name="GSIL_04K_ledger_source_manifest.json",
+                    mime="application/json",
+                    key="gs04k_download",
+                )
+                st.warning(
+                    "Source foundation only. The import must independently verify original "
+                    "file SHA-256, repeated identical-row identity, existing database "
+                    "collisions, authorization and tenant charge/opening-balance evidence "
+                    "before any posting."
+                )
