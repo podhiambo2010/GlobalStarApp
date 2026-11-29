@@ -122,6 +122,16 @@ def build_ledger_source_package(tenancy_register, bank_frame, bank_account_key):
         "purpose": "SOURCE_STAGING_ONLY_NO_RENT_POSTING",
         "bank_account_key": str(bank_account_key).strip(),
         "tenancies": sorted(tenancies, key=lambda x:x["tenancy_id"]),
+        # Distinguish occupancy/vacancy source history from legal payers.
+        # Never create a tenant financial account for UNALLOCATED/vacancy.
+        "tenant_accounts_to_stage": sorted(
+            [x for x in tenancies if x["status"] != "vacancy"],
+            key=lambda x:x["tenancy_id"]
+        ),
+        "vacancy_history_only": sorted(
+            [x for x in tenancies if x["status"] == "vacancy"],
+            key=lambda x:x["tenancy_id"]
+        ),
         "bank_movements": movements,
         "excluded_zero_value_rows": zeros,
         "historical_decisions_unchanged": True,
@@ -141,9 +151,12 @@ def ledger_source_summary(data):
     outbound = sum(Decimal(x["amount"]) for x in data["bank_movements"] if Decimal(x["amount"]) < 0)
     return {
         "tenancies":len(data["tenancies"]),
+        "tenant_accounts_to_stage": len(data["tenant_accounts_to_stage"]),
+        "vacancy_history_only": len(data["vacancy_history_only"]),
         "nonzero_movements":len(data["bank_movements"]),
         "zero_value_rows":data["excluded_zero_value_rows"],
         "bank_credits_ksh":str(inbound),
         "bank_debits_ksh":str(outbound),
         "net_bank_movement_ksh":str(inbound+outbound),
+        "net_zero_requires_balance_verification": inbound > 0 and outbound < 0 and inbound + outbound == 0,
     }
