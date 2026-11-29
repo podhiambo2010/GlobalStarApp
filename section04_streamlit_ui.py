@@ -35,13 +35,13 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
         "04G · Existing arrears matches", "04H · Focus cases",
         "04I · Posting readiness", "04J · Ledger preflight",
-        "04K · Ledger sources"
+        "04K · Ledger sources", "04L · Ledger reconciliation"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -689,3 +689,37 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     "collisions, authorization and tenant charge/opening-balance evidence "
                     "before any posting."
                 )
+
+    with tab_l:
+        st.subheader("04L · Permanent source-to-decision reconciliation")
+        st.caption(
+            "Uses the previously imported 04K bank movements and the preserved "
+            "131 decision-history events. Exact bank-row identity only; no rematching "
+            "by bank reference, no new allocations, and no rent posting."
+        )
+        if st.button("Inspect existing bank-to-review identities (READ ONLY)",
+                     key="gs04l_inspect_button"):
+            try:
+                from section04l_permanent_ledger_reconciliation import read_04l_reconciliation
+                data = read_04l_reconciliation(st.secrets.get("GS_V1_READONLY_DSN", ""))
+                st.session_state["gs04l_reconciliation_result"] = data
+            except Exception as exc:
+                st.session_state.pop("gs04l_reconciliation_result", None)
+                st.error(f"04L reconciliation blocked ({type(exc).__name__}): {exc}")
+        data = st.session_state.get("gs04l_reconciliation_result")
+        if data:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Historical evidence events", data["historical_events"])
+            c2.metric("Exact bank-row evidence matches", data["exact_source_row_events"])
+            c3.metric("Historical events not in 04K source", data["unmatched_historical_events"])
+            st.dataframe(pd.DataFrame(data["source_kinds"]), hide_index=True, width="stretch")
+            with st.expander("Inspect historical unmatched evidence — not new review tasks"):
+                st.dataframe(pd.DataFrame(data["unmatched"]), hide_index=True, width="stretch")
+            st.markdown("**Already-approved cleared cheques — identity verified**")
+            st.dataframe(pd.DataFrame(data["cleared_cheques"]), hide_index=True, width="stretch")
+            st.warning(
+                "The 04K database is a preserved bank movement and tenancy source register. "
+                "No verified historical rent charges, deposit balances, opening balances or "
+                "tenant rent postings have been established in the financial ledger. "
+                "Do not interpret event matches as posted rental income."
+            )
