@@ -18,7 +18,12 @@ def data():
         {"source_kind":"legacy_reference_ignored",
          "historical_events":1, "exact_row_events":0,"unmatched_events":1},
     ]
-    missing = [{"event_id":i} for i in range(39)]
+    # 38 events refer to 19 absent bank rows; one legacy event is reference-only.
+    missing = [
+        {"event_id": i, "historical_bank_row_id":
+         f"original-row-{i % 19}" if i < 38 else None}
+        for i in range(39)
+    ]
     cheques = [
         {"cheque":"4680", "successful_amount":"30000.00",
          "bank_amount":"30000.00","posting_state":"approved_ledger_pending",
