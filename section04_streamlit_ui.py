@@ -685,10 +685,10 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     key="gs04k_download",
                 )
                 st.warning(
-                    "Source foundation only. The import must independently verify original "
-                    "file SHA-256, repeated identical-row identity, existing database "
-                    "collisions, authorization and tenant charge/opening-balance evidence "
-                    "before any posting."
+                    "04K source import is completed and separately verified. The snapshot "
+                    "fingerprint is not the original Excel file-byte hash. Rent charges, "
+                    "opening balances, deposits and approved payments still require independent "
+                    "financial-ledger controls before any rent posting or arrears demand."
                 )
 
     with tab_l:
