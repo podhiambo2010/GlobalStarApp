@@ -35,14 +35,15 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
         "04G · Existing arrears matches", "04H · Focus cases",
         "04I · Posting readiness", "04J · Ledger preflight",
         "04K · Ledger sources", "04L · Ledger reconciliation",
-        "04M · Rent charge evidence", "04N · Opening evidence"
+        "04M · Rent charge evidence", "04N · Opening evidence",
+        "04O · Opening-date bridge"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -819,3 +820,40 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "historical receipts, credits and security-deposit liabilities must "
                 "be reconciled before the financial ledger can establish a debt."
             )
+
+    with tab_o:
+        st.subheader("04O · Opening-date bridge — Stage 1B to report start")
+        st.caption(
+            "Preserves 1 September 2025 Stage 1B evidence and separately estimates "
+            "rent before the 21 September reporting start using existing daily proration. "
+            "No bank receipt is reapplied and no ledger charge, deposit or balance is posted."
+        )
+        if st.button("Inspect opening-date bridge (NO WRITES)", key="gs04o_bridge_button"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04o_opening_bridge import preview_opening_bridge
+                if tenancy_frame is None or period_start is None or period_end is None:
+                    raise ValueError("Existing tenancy-history file and statement dates are required")
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                st.session_state["gs04o_bridge_report"] = preview_opening_bridge(
+                    register, root / "opening_balances_v1.json",
+                    period_start, period_end
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04o_bridge_report", None)
+                st.error(f"Opening-date bridge blocked ({type(exc).__name__}): {exc}")
+        bridge = st.session_state.get("gs04o_bridge_report")
+        if bridge:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Saved Stage 1B balances", bridge["opening_source_count"])
+            c2.metric("Bridge-calculable tenancies", bridge["bridge_calculable_rows"])
+            c3.metric("New financial postings", bridge["financial_postings_created"])
+            st.caption("Opening evidence dates: " + (", ".join(bridge["opening_dates"]) or "Not supplied")
+                       + " | Report starts: " + bridge["report_start"])
+            st.metric("Provisional unposted intervening rent (KSh; NOT debt)",
+                      f"{bridge['provisional_bridge_rent_ksh']:,.2f}")
+            st.dataframe(pd.DataFrame(bridge["rows"]), hide_index=True, width="stretch")
+            if bridge["orphan_opening_ids"]:
+                st.warning("Some saved opening evidence uses tenancy IDs absent from the current master.")
+                st.write(bridge["orphan_opening_ids"])
+            st.warning(bridge["warning"])
