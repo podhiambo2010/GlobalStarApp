@@ -859,58 +859,84 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             st.warning(bridge["warning"])
 
     with tab_p:
-        st.subheader("04P · Historical KCB statement extension — 2023 onward")
+        st.subheader("04P · Historical KCB coverage and overlap — 2023 onward")
         st.caption(
-            "Preview newly obtained KCB statements beginning 1 January 2023. "
-            "The 1 September 2025 Stage 1B checkpoint is retained unchanged. "
-            "Existing review JSON, bank imports, and approved allocations are not amended."
+            "Uses the same KCB statement already loaded through Data Upload & Portal Setup. "
+            "Compares its original bank movements with the permanent 04K Supabase source "
+            "register. No second upload, no repeated tenant identification, no "
+            "reclassification, no allocation or financial writes."
         )
         st.info(
-            "Upload an additional KCB Excel statement here, including overlapping dates. "
-            "No upload is treated as an authoritative historical balance or imported automatically."
+            "To extend the history, replace the bank statement in the main sidebar "
+            "with the newly obtained KCB export. Return here to compare it with "
+            "the records already preserved in the permanent source register."
         )
-        historical_file = st.file_uploader(
-            "Additional KCB bank statement (.xlsx)",
-            type=["xlsx"], key="gs04p_historical_upload"
+        st.caption(
+            "Confirmed account: KCB 1285399528. The 1 September 2025 Stage 1B "
+            "checkpoint and all existing reviews and approved cheque allocations "
+            "remain unchanged. Verify the account on every new source statement."
         )
-        st.caption("Bank account: use the same confirmed KCB account 1285399528; "
-                   "verify the account number on each source statement before import.")
-        if st.button("Preview historical overlap and duplicate risks (NO WRITES)",
+        if st.button("Compare loaded bank statement with preserved records (NO WRITES)",
                      key="gs04p_preview_button"):
             try:
                 from section04p_historical_extension import historical_extension_preview
-                if historical_file is None:
-                    raise ValueError("Upload the newly obtained KCB Excel statement first")
+                from section04p_live_bank_baseline import (
+                    read_imported_bank_baseline, source_coverage_report,
+                )
                 if original_bank_frame is None:
-                    raise ValueError("Current imported KCB source is unavailable")
-                imported = pd.read_excel(historical_file)
-                report = historical_extension_preview(imported, original_bank_frame)
-                st.session_state["gs04p_preview"] = report
+                    raise ValueError("Load the KCB bank statement through the main sidebar first")
+                existing = read_imported_bank_baseline(
+                    st.secrets.get("GS_V1_READONLY_DSN", "")
+                )
+                report = historical_extension_preview(original_bank_frame, existing)
+                coverage = source_coverage_report(report, existing)
+                st.session_state["gs04p_preview"] = (report, coverage)
+                st.session_state["gs04p_loaded_ids"] = (
+                    original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+                )
             except Exception as exc:
                 st.session_state.pop("gs04p_preview", None)
-                st.error(f"Historical intake preview blocked ({type(exc).__name__}): {exc}")
-        historical = st.session_state.get("gs04p_preview")
-        if historical:
-            st.write(
-                "New file transaction range:",
-                historical["statement_earliest_date"],
-                "to", historical["statement_latest_date"]
+                st.session_state.pop("gs04p_loaded_ids", None)
+                st.error(f"Historical source comparison blocked ({type(exc).__name__}): {exc}")
+        report_pair = st.session_state.get("gs04p_preview")
+        if report_pair:
+            current_ids = (
+                original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+                if original_bank_frame is not None else []
             )
-            c1, c2, c3 = st.columns(3)
-            c1.metric("New historical candidates", historical["new_candidate_rows"])
-            c2.metric("Previously seen unique evidence", historical["overlap_exact_unique_rows"])
-            c3.metric("Repeated-row identity checks", historical["identity_verification_rows"])
-            st.caption(f"Rows outside scope: {historical['out_of_scope_rows']} | "
-                       f"Financial writes: {historical['financial_writes']}")
-            show = st.selectbox(
-                "Preview category", [
-                    "All", "New historical source candidate — NOT imported",
-                    "Existing source evidence — no duplicate import",
-                    "Identity verification — repeated identical evidence",
-                ], key="gs04p_category"
-            )
-            visible = historical["preview"] if show == "All" else [
-                r for r in historical["preview"] if r["category"] == show
-            ]
-            st.dataframe(pd.DataFrame(visible), hide_index=True, width="stretch")
-            st.warning(historical["warning"])
+            if current_ids != st.session_state.get("gs04p_loaded_ids", []):
+                st.warning("The loaded statement changed; compare again to refresh.")
+            else:
+                historical, coverage = report_pair
+                st.markdown("**Observed statement date coverage — not a continuity guarantee**")
+                st.caption(
+                    f"Stored source transactions: {coverage['stored_earliest_date']} "
+                    f"through {coverage['stored_latest_date']} "
+                    f"({coverage['stored_movement_count']} bank movements). "
+                    f"Currently loaded statement: {coverage['new_earliest_date']} "
+                    f"through {coverage['new_latest_date']}."
+                )
+                c1, c2, c3 = st.columns(3)
+                c1.metric("New source candidates — not imported",
+                          historical["new_candidate_rows"])
+                c2.metric("Already preserved — no duplicate import",
+                          historical["overlap_exact_unique_rows"])
+                c3.metric("Repeated-row identity checks",
+                          historical["identity_verification_rows"])
+                st.caption(
+                    f"Outside 2023-onward scope: {historical['out_of_scope_rows']} | "
+                    "New financial postings: 0"
+                )
+                status = st.selectbox(
+                    "Show historical comparison",
+                    ["All", "New historical source candidate — NOT imported",
+                     "Existing source evidence — no duplicate import",
+                     "Identity verification — repeated identical evidence"],
+                    key="gs04p_category",
+                )
+                rows = historical["preview"] if status == "All" else [
+                    r for r in historical["preview"] if r["category"] == status
+                ]
+                _show_table_rows(rows, "No source movements in this comparison category.")
+                st.warning(coverage["gap_warning"])
+                st.caption(historical["warning"])
