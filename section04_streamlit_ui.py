@@ -35,13 +35,14 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
         "04G · Existing arrears matches", "04H · Focus cases",
         "04I · Posting readiness", "04J · Ledger preflight",
-        "04K · Ledger sources", "04L · Ledger reconciliation"
+        "04K · Ledger sources", "04L · Ledger reconciliation",
+        "04M · Rent charge evidence"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -713,7 +714,17 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             c2.metric("Exact bank-row evidence matches", data["exact_source_row_events"])
             c3.metric("Historical events not in 04K source", data["unmatched_historical_events"])
             st.dataframe(pd.DataFrame(data["source_kinds"]), hide_index=True, width="stretch")
-            with st.expander("Inspect historical unmatched evidence — not new review tasks"):
+            if data.get("historical_source_cases") is not None:
+                st.info(
+                    f"{data['unmatched_historical_events']} unmatched historical events "
+                    f"represent {data['distinct_absent_bank_rows']} distinct absent "
+                    f"source-bank rows, plus {data['reference_only_history_events']} "
+                    "reference-only historical hint(s). Neither is a new rent review."
+                )
+                st.markdown("**Consolidated absent source-row identities — History only**")
+                st.dataframe(pd.DataFrame(data["historical_source_cases"]),
+                             hide_index=True, width="stretch")
+            with st.expander("Inspect underlying historical events — not new review tasks"):
                 st.dataframe(pd.DataFrame(data["unmatched"]), hide_index=True, width="stretch")
             st.markdown("**Already-approved cleared cheques — identity verified**")
             st.dataframe(pd.DataFrame(data["cleared_cheques"]), hide_index=True, width="stretch")
@@ -722,4 +733,49 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "No verified historical rent charges, deposit balances, opening balances or "
                 "tenant rent postings have been established in the financial ledger. "
                 "Do not interpret event matches as posted rental income."
+            )
+
+    with tab_m:
+        st.subheader("04M · Rental charge and opening-balance evidence")
+        st.caption(
+            "Reuses the existing Arrears Payment Reminders tenancy history and "
+            "its original monthly-rate/proration calculation. The figures are "
+            "provisional, not posted charges or established tenant debts."
+        )
+        if st.button("Inspect existing rent-charge evidence (NO WRITES)", key="gs04m_preview_button"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04m_charge_evidence_preview import summarize_charge_evidence
+                if tenancy_frame is None or period_start is None or period_end is None:
+                    raise ValueError("Existing tenancy-history file and report dates are required")
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                st.session_state["gs04m_charge_result"] = summarize_charge_evidence(
+                    register, period_start, period_end
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04m_charge_result", None)
+                st.error(f"Provisional charge evidence blocked ({type(exc).__name__}): {exc}")
+        charge_result = st.session_state.get("gs04m_charge_result")
+        if charge_result:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Provisional charge source tenancies",
+                      len(charge_result["provisional_eligible_tenancies"]))
+            c2.metric("Tenancy charge evidence exceptions",
+                      len(charge_result["nonposting_exceptions"]))
+            c3.metric("Financial postings created", 0)
+            st.caption(charge_result["calculation_rule"])
+            st.metric("Provisional period rent (KSh; NOT debt)",
+                      f"{charge_result['total_provisional_rent_ksh']:,.2f}")
+            st.dataframe(pd.DataFrame(charge_result["provisional_eligible_tenancies"]),
+                         hide_index=True, width="stretch")
+            with st.expander("Exceptions, future tenancies and missing rent-rate evidence"):
+                if charge_result["nonposting_exceptions"]:
+                    st.dataframe(pd.DataFrame(charge_result["nonposting_exceptions"]),
+                                 hide_index=True, width="stretch")
+                else:
+                    st.write("No exception in the selected source window")
+            st.warning(
+                "Verified historical opening balances and security-deposit liabilities "
+                "are not yet established in the permanent tenant ledger. "
+                "Do not issue arrears demands or automatically post these estimates."
             )
