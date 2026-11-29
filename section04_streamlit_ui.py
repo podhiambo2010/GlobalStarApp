@@ -633,8 +633,26 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     f"bank debits: KSh {summary['bank_debits_ksh']}; "
                     f"net source movement: KSh {summary['net_bank_movement_ksh']}"
                 )
+                st.info(
+                    f"Historical source: {summary['tenancies']} tenancy-history rows, "
+                    f"including {summary['vacancy_history_only']} vacancy record(s). "
+                    f"Only {summary['tenant_accounts_to_stage']} occupied/former "
+                    "tenancy rows are eligible for tenant-account staging. "
+                    "Vacancies remain in historical evidence only."
+                )
+                if summary["net_zero_requires_balance_verification"]:
+                    st.warning(
+                        "All source bank credits and debits offset to KSh 0.00. "
+                        "This is a calculated movement total, NOT proof of a zero "
+                        "closing bank balance. Verify the statement opening/closing "
+                        "balances and export conventions before database import."
+                    )
                 st.write("Snapshot fingerprint (SHA-256):", package["snapshot_sha256"])
-                st.dataframe(pd.DataFrame(package["tenancies"]), hide_index=True, width="stretch")
+                st.markdown("**Tenant-account source records (vacancies excluded)**")
+                st.dataframe(pd.DataFrame(package["tenant_accounts_to_stage"]), hide_index=True, width="stretch")
+                if package["vacancy_history_only"]:
+                    with st.expander("Historical vacancy source rows — not tenant accounts"):
+                        st.dataframe(pd.DataFrame(package["vacancy_history_only"]), hide_index=True, width="stretch")
                 with st.expander("Inspect preserved individual bank movements"):
                     st.dataframe(pd.DataFrame(package["bank_movements"]), hide_index=True, width="stretch")
                 st.download_button(
