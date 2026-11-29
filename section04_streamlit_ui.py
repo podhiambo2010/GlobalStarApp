@@ -35,7 +35,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
@@ -43,7 +43,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "04I · Posting readiness", "04J · Ledger preflight",
         "04K · Ledger sources", "04L · Ledger reconciliation",
         "04M · Rent charge evidence", "04N · Opening evidence",
-        "04O · Opening-date bridge"
+        "04O · Opening-date bridge", "04P · Historical KCB extension"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -857,3 +857,60 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 st.warning("Some saved opening evidence uses tenancy IDs absent from the current master.")
                 st.write(bridge["orphan_opening_ids"])
             st.warning(bridge["warning"])
+
+    with tab_p:
+        st.subheader("04P · Historical KCB statement extension — 2023 onward")
+        st.caption(
+            "Preview newly obtained KCB statements beginning 1 January 2023. "
+            "The 1 September 2025 Stage 1B checkpoint is retained unchanged. "
+            "Existing review JSON, bank imports, and approved allocations are not amended."
+        )
+        st.info(
+            "Upload an additional KCB Excel statement here, including overlapping dates. "
+            "No upload is treated as an authoritative historical balance or imported automatically."
+        )
+        historical_file = st.file_uploader(
+            "Additional KCB bank statement (.xlsx)",
+            type=["xlsx"], key="gs04p_historical_upload"
+        )
+        st.caption("Bank account: use the same confirmed KCB account 1285399528; "
+                   "verify the account number on each source statement before import.")
+        if st.button("Preview historical overlap and duplicate risks (NO WRITES)",
+                     key="gs04p_preview_button"):
+            try:
+                from section04p_historical_extension import historical_extension_preview
+                if historical_file is None:
+                    raise ValueError("Upload the newly obtained KCB Excel statement first")
+                if original_bank_frame is None:
+                    raise ValueError("Current imported KCB source is unavailable")
+                imported = pd.read_excel(historical_file)
+                report = historical_extension_preview(imported, original_bank_frame)
+                st.session_state["gs04p_preview"] = report
+            except Exception as exc:
+                st.session_state.pop("gs04p_preview", None)
+                st.error(f"Historical intake preview blocked ({type(exc).__name__}): {exc}")
+        historical = st.session_state.get("gs04p_preview")
+        if historical:
+            st.write(
+                "New file transaction range:",
+                historical["statement_earliest_date"],
+                "to", historical["statement_latest_date"]
+            )
+            c1, c2, c3 = st.columns(3)
+            c1.metric("New historical candidates", historical["new_candidate_rows"])
+            c2.metric("Previously seen unique evidence", historical["overlap_exact_unique_rows"])
+            c3.metric("Repeated-row identity checks", historical["identity_verification_rows"])
+            st.caption(f"Rows outside scope: {historical['out_of_scope_rows']} | "
+                       f"Financial writes: {historical['financial_writes']}")
+            show = st.selectbox(
+                "Preview category", [
+                    "All", "New historical source candidate — NOT imported",
+                    "Existing source evidence — no duplicate import",
+                    "Identity verification — repeated identical evidence",
+                ], key="gs04p_category"
+            )
+            visible = historical["preview"] if show == "All" else [
+                r for r in historical["preview"] if r["category"] == show
+            ]
+            st.dataframe(pd.DataFrame(visible), hide_index=True, width="stretch")
+            st.warning(historical["warning"])
