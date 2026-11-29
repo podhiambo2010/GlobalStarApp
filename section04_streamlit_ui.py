@@ -35,14 +35,14 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
         "04G · Existing arrears matches", "04H · Focus cases",
         "04I · Posting readiness", "04J · Ledger preflight",
         "04K · Ledger sources", "04L · Ledger reconciliation",
-        "04M · Rent charge evidence"
+        "04M · Rent charge evidence", "04N · Opening evidence"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -778,4 +778,44 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "Verified historical opening balances and security-deposit liabilities "
                 "are not yet established in the permanent tenant ledger. "
                 "Do not issue arrears demands or automatically post these estimates."
+            )
+
+    with tab_n:
+        st.subheader("04N · Existing Stage 1B opening-balance evidence")
+        st.caption(
+            "Reads the same opening_balances_v1.json maintained under Arrears "
+            "Payment Reminders. A saved signed opening balance is not proof of "
+            "a reconciled tenant debt, and no entries are posted here."
+        )
+        if st.button("Inspect saved opening evidence (NO WRITES)", key="gs04n_opening_button"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04n_opening_evidence import opening_balance_inventory
+                if tenancy_frame is None or period_start is None or period_end is None:
+                    raise ValueError("Original tenancy master and statement dates are required")
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                st.session_state["gs04n_opening_report"] = opening_balance_inventory(
+                    register, root / "opening_balances_v1.json", period_start
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04n_opening_report", None)
+                st.error(f"Opening evidence inspection blocked ({type(exc).__name__}): {exc}")
+        opening = st.session_state.get("gs04n_opening_report")
+        if opening:
+            if not opening["source_file_exists"]:
+                st.info("Stage 1B opening file not present in app directory. No zero balances assumed.")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Stage 1B saved evidence records", opening["source_records"])
+            c2.metric("Date-aligned evidence records", opening["date_aligned_evidence"])
+            c3.metric("Verified financial postings", 0)
+            st.caption(f"Existing Stage 1B audit history: {opening['historical_audit_events']} events")
+            st.dataframe(pd.DataFrame(opening["tenancy_evidence"]), hide_index=True, width="stretch")
+            if opening["unmatched_tenancy_identifiers"]:
+                with st.expander("Saved opening evidence with absent current tenancy identity"):
+                    st.dataframe(pd.DataFrame(opening["unmatched_tenancy_identifiers"]),
+                                 hide_index=True, width="stretch")
+            st.warning(
+                "Signed opening evidence is not applied to rent; opening dates, "
+                "historical receipts, credits and security-deposit liabilities must "
+                "be reconciled before the financial ledger can establish a debt."
             )
