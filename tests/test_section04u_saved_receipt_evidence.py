@@ -118,6 +118,44 @@ class ExistingReceiptTests(unittest.TestCase):
         self.assertTrue(any(r.get("Bank row ID") == "arnoda"
                             for r in result["receipt_split_exceptions"]))
 
+    def test_absent_saved_id_has_diagnostic_only_not_identity_approval(self):
+        monthly, splits, bank = evidence()
+        splits["arnoda_old_id"] = {
+            "tenancy_id": "future12", "original_amount_cents": 2500000,
+            "transaction_date": "2026-11-20",
+            "bank_reference": "FTSAME",
+            "components": [{"kind": "security_deposit", "amount_cents": 2500000}],
+        }
+        bank = pd.concat([bank, pd.DataFrame([{
+            "Bank_Row_ID": "other_export_id",
+            "Transaction Date": "2026-11-20",
+            "Ref_Clean": "FTSAME",
+            "Transaction Details": "Bank deposit for future tenancy",
+            "amount": 25000,
+        }])], ignore_index=True)
+        result = integrate_saved_receipts(
+            monthly, splits, bank, None,
+            tenancy_evidence={"future12": {
+                "tenant": "Arnoda", "unit": "12", "lease_start": "2026-12-01"}},
+            as_of="2026-11-30",
+        )
+        diagnostic = result["absent_source_diagnostics"][0]
+        self.assertEqual(diagnostic["Possible source rows"], 1)
+        self.assertIn("NOT VERIFIED", diagnostic["Status"])
+        self.assertEqual(result["matched_split_components"], 3)
+        self.assertEqual(result["future_tenancy_evidence"][0]["Source-verified components"], 0)
+        self.assertEqual(result["financial_postings_created"], 0)
+
+    def test_missing_saved_bank_identity_without_metadata_is_not_guessed(self):
+        monthly, splits, bank = evidence()
+        splits["old_id"] = {
+            "tenancy_id": "unit10", "original_amount_cents": 2500000,
+            "components": [{"kind": "security_deposit", "amount_cents": 2500000}],
+        }
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        self.assertEqual(result["absent_source_diagnostics"][0]["Possible source rows"], 0)
+        self.assertEqual(result["financial_postings_created"], 0)
+
     def test_mowlem_unit_deposits_remain_separate_from_receipt_splits(self):
         monthly, splits, bank = evidence()
         deposits = {"records": {
