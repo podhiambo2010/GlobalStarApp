@@ -146,6 +146,33 @@ class ExistingReceiptTests(unittest.TestCase):
         self.assertEqual(result["future_tenancy_evidence"][0]["Source-verified components"], 0)
         self.assertEqual(result["financial_postings_created"], 0)
 
+    def test_invalid_optional_date_is_held_without_blocking_preview(self):
+        monthly, splits, bank = evidence()
+        original = deepcopy(splits)
+        splits["creditA"]["components"][0]["period_start"] = "bad historic date"
+        original = deepcopy(splits)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        self.assertEqual(monthly[0]["Saved split current rent (KSh; unposted)"], "0.00")
+        self.assertTrue(any("Invalid saved period date" in row["Reason"]
+                            for row in result["receipt_split_exceptions"]))
+        self.assertEqual(splits, original)
+        self.assertEqual(result["financial_postings_created"], 0)
+
+    def test_invalid_candidate_date_is_not_a_source_identity_match(self):
+        monthly, splits, bank = evidence()
+        splits["historical_id"] = {
+            "tenancy_id": "unit10", "original_amount_cents": 2500000,
+            "transaction_date": "2025-11-01", "bank_reference": "SAME",
+            "components": [{"kind": "security_deposit", "amount_cents": 2500000}],
+        }
+        bank = pd.concat([bank, pd.DataFrame([{
+            "Bank_Row_ID": "different_id", "amount": 25000,
+            "Ref_Clean": "SAME", "Transaction Date": "invalid",
+        }])], ignore_index=True)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        self.assertEqual(result["absent_source_diagnostics"][0]["Possible source rows"], 0)
+        self.assertEqual(result["financial_postings_created"], 0)
+
     def test_missing_saved_bank_identity_without_metadata_is_not_guessed(self):
         monthly, splits, bank = evidence()
         splits["old_id"] = {
