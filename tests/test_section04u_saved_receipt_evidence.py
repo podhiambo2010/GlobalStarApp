@@ -68,6 +68,56 @@ class ExistingReceiptTests(unittest.TestCase):
         self.assertEqual(monthly[1]["Saved split advance rent (KSh; held)"], "0.00")
         self.assertIn("spans months", result["receipt_split_exceptions"][0]["Reason"])
 
+    def test_future_tenant_security_deposit_is_visible_before_rent_begins(self):
+        monthly, splits, bank = evidence()
+        splits["arnoda"] = {
+            "tenancy_id": "future12",
+            "original_amount_cents": 4500000,
+            "components": [
+                {"kind": "security_deposit", "amount_cents": 3000000,
+                 "period_start": None, "period_end": None},
+                {"kind": "advance_rent", "amount_cents": 1500000,
+                 "period_start": "2026-12-01", "period_end": "2026-12-31"},
+            ],
+        }
+        bank = pd.concat([bank, pd.DataFrame([
+            {"Bank_Row_ID": "arnoda", "amount": 45000}
+        ])], ignore_index=True)
+        result = integrate_saved_receipts(
+            monthly, splits, bank, None,
+            tenancy_evidence={"future12": {
+                "tenant": "Arnoda", "unit": "12", "lease_start": "2026-12-01"
+            }},
+            as_of="2026-11-30",
+        )
+        future = result["future_tenancy_evidence"]
+        self.assertEqual(len(future), 1)
+        self.assertEqual(future[0]["Rent through preview"], "0.00 — lease not begun")
+        self.assertEqual(future[0]["Saved deposit (KSh; evidence only)"], "30000.00")
+        self.assertEqual(future[0]["Saved advance rent (KSh; held)"], "15000.00")
+        self.assertEqual(future[0]["Source-verified components"], 2)
+        self.assertEqual(result["financial_postings_created"], 0)
+
+    def test_future_security_deposit_retained_when_bank_row_is_absent(self):
+        monthly, splits, bank = evidence()
+        splits["arnoda"] = {
+            "tenancy_id": "future12",
+            "original_amount_cents": 1000000,
+            "components": [{"kind": "security_deposit",
+                            "amount_cents": 1000000}],
+        }
+        result = integrate_saved_receipts(
+            monthly, splits, bank, None,
+            tenancy_evidence={"future12": {"tenant": "Arnoda", "unit": "12",
+                                           "lease_start": "2026-12-01"}},
+            as_of="2026-11-30",
+        )
+        future = result["future_tenancy_evidence"][0]
+        self.assertEqual(future["Saved deposit (KSh; evidence only)"], "10000.00")
+        self.assertEqual(future["Source-verified components"], 0)
+        self.assertTrue(any(r.get("Bank row ID") == "arnoda"
+                            for r in result["receipt_split_exceptions"]))
+
     def test_mowlem_unit_deposits_remain_separate_from_receipt_splits(self):
         monthly, splits, bank = evidence()
         deposits = {"records": {
