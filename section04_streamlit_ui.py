@@ -35,7 +35,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q, tab_r = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q, tab_r, tab_s = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
@@ -44,7 +44,8 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "04K · Ledger sources", "04L · Ledger reconciliation",
         "04M · Rent charge evidence", "04N · Opening evidence",
         "04O · Opening-date bridge", "04P · Historical KCB extension",
-        "04Q · Source extension package", "04R · Consolidated bank register"
+        "04Q · Source extension package", "04R · Consolidated bank register",
+        "04S · Tenant ledger foundation"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -1110,3 +1111,51 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "Tenant charges, opening balances and security deposits must be reconciled "
                 "before financial balances or arrears are established."
             )
+
+    with tab_s:
+        st.subheader("04S · Tenant financial-ledger foundation — existing evidence")
+        st.caption(
+            "Combines the existing 04M charge estimates, Stage 1B opening evidence and "
+            "approved Stage 1H/1I cleared-cheque rent periods. No new payer identification, "
+            "review decisions, rent allocations or database writes are performed."
+        )
+        if st.button("Cross-check preserved tenant ledger evidence (READ ONLY)",
+                     key="gs04s_review_button"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04m_charge_evidence_preview import summarize_charge_evidence
+                from section04n_opening_evidence import opening_balance_inventory
+                from section04i_posting_readiness import cheque_posting_readiness
+                from section04_live_database_status import read_cheque_evidence, read_evidence_counts
+                from section04s_ledger_foundation import ledger_foundation_review
+                if tenancy_frame is None or period_start is None or period_end is None:
+                    raise ValueError("Original tenancy master and reporting dates are required")
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                charges = summarize_charge_evidence(register, period_start, period_end)
+                openings = opening_balance_inventory(
+                    register, root / "opening_balances_v1.json", period_start
+                )
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                approvals = cheque_posting_readiness(read_cheque_evidence(dsn))
+                stored = read_evidence_counts(dsn)["counts"]["tenancies"]
+                st.session_state["gs04s_ledger_evidence"] = ledger_foundation_review(
+                    charges, openings, approvals, int(stored)
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04s_ledger_evidence", None)
+                st.error(f"Ledger foundation blocked ({type(exc).__name__}): {exc}")
+        foundation = st.session_state.get("gs04s_ledger_evidence")
+        if foundation:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Preserved tenant accounts", foundation["tenant_accounts"])
+            c2.metric("Approved cheque components — unposted",
+                      foundation["approved_cheque_components"])
+            c3.metric("Financial postings", foundation["financial_postings_created"])
+            st.caption(
+                f"Provisional period rent: KSh {foundation['provisional_rent_total_ksh']} "
+                f"(NOT established debt). Previously approved cheques: "
+                f"KSh {foundation['approved_cheque_total_ksh']} (NOT posted)."
+            )
+            st.dataframe(pd.DataFrame(foundation["rows"]),
+                         hide_index=True, width="stretch")
+            st.warning(foundation["warning"])
