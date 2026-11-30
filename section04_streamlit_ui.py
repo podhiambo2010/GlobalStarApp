@@ -1011,6 +1011,36 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                         )
                 else:
                     st.success("No new distinct movements to stage; existing source register is unchanged.")
+                if st.button("Verify imported 04Q rows against manifest (READ ONLY)",
+                             key="gs04q_verify_live"):
+                    try:
+                        from section04p_live_bank_baseline import read_imported_bank_baseline
+                        from section04q_controlled_extension import verify_imported_extension
+                        latest = read_imported_bank_baseline(
+                            st.secrets.get("GS_V1_READONLY_DSN", "")
+                        )
+                        result = verify_imported_extension(manifest, latest)
+                        st.session_state["gs04q_import_verification"] = result
+                    except Exception as exc:
+                        st.session_state.pop("gs04q_import_verification", None)
+                        st.error(f"04Q live verification failed ({type(exc).__name__}): {exc}")
+                confirmation = st.session_state.get("gs04q_import_verification")
+                if confirmation:
+                    st.write(
+                        f"Manifest rows: {confirmation['manifest_rows']} | "
+                        f"Verified exact imported movements: {confirmation['verified_exact_rows']} | "
+                        f"Missing: {confirmation['missing_rows']}"
+                    )
+                    if confirmation["all_imported"]:
+                        st.success(
+                            "All 04Q source movements match the permanent register by exact identity "
+                            "and financial fields. This is not rent posting."
+                        )
+                    else:
+                        st.warning(
+                            "Import is incomplete or not yet performed. Keep this historical "
+                            "extension out of rental balances until independently verified."
+                        )
                 st.caption(
                     "The 1 September 2025 Stage 1B checkpoint, 131 historical decision events, "
                     "cheque clearance and approved monthly allocations are unaffected."
