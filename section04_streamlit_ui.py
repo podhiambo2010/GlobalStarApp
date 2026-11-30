@@ -1318,7 +1318,9 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             if missing_diagnostics:
                 st.markdown("**Saved receipt IDs absent from the permanent bank register**")
                 st.caption(
-                    "Read-only search using the saved bank date, reference and amount. "
+                    "Read-only comparison using the saved bank reference and amount, "
+                    "plus the date when it is available. Missing dates are shown "
+                    "as weaker diagnostic evidence, not inferred dates. "
                     "A candidate is NOT an identity match or permission to post. "
                     "No saved splits, tenancy identities or bank rows are changed."
                 )
@@ -1339,7 +1341,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                         st.dataframe(pd.DataFrame(candidates),
                                      hide_index=True, width="stretch")
                 else:
-                    st.info("No matching bank date/reference/amount candidates in the "
+                    st.info("No matching reference/amount candidates in the "
                             "currently preserved source rows. Saved receipt decisions "
                             "remain available for comparison with future bank statements.")
             st.markdown("**Mowlem Unit 10 and Unit 13 — saved deposit evidence**")
