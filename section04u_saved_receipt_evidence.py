@@ -49,6 +49,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     linked = []
     held = []
     evidence_status = []
+    absent_source_diagnostics = []
     seen_components = set()
     for bank_id, split in saved_splits.items():
         bank_id = str(bank_id)
@@ -72,6 +73,39 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             future_cases[tenancy]["Saved split receipts"] += 1
         if source is not None and not verified:
             raise ValueError("Saved split conflicts with permanent bank amount: " + bank_id)
+        if source is None:
+            # A historical review may use an ID from a later statement export.
+            # This is *only* a diagnostic comparison, never an ID migration.
+            # Even all three matching fields do not prove that two exports refer
+            # to the same physical bank row (identical transactions can recur).
+            saved_ref = str(split.get("bank_reference") or "").strip().upper()
+            saved_date = day(split.get("transaction_date"))
+            saved_amount = money(Decimal(original) / 100)
+            candidates = []
+            if saved_ref and saved_date:
+                for candidate_id, candidate in rows_by_id.items():
+                    candidate_ref = str(candidate.get("Ref_Clean") or "").strip().upper()
+                    candidate_date = day(candidate.get("Transaction Date"))
+                    if (candidate_ref == saved_ref and candidate_date == saved_date
+                            and money(candidate["amount"]) == saved_amount):
+                        candidates.append({
+                            "Bank row ID": candidate_id,
+                            "Bank date": candidate_date.isoformat(),
+                            "Bank reference": candidate_ref,
+                            "Bank amount (KSh)": str(saved_amount),
+                            "Bank particulars": str(candidate.get("Transaction Details") or ""),
+                        })
+            absent_source_diagnostics.append({
+                "Saved bank row ID": bank_id,
+                "Tenancy ID": tenancy,
+                "Saved bank date": saved_date.isoformat() if saved_date else "Not recorded",
+                "Saved bank reference": saved_ref or "Not recorded",
+                "Saved receipt (KSh)": str(saved_amount),
+                "Possible source rows": len(candidates),
+                "Candidate rows": candidates,
+                "Status": ("Candidate(s) for investigation — NOT VERIFIED"
+                           if candidates else "No exact date/reference/amount candidate in permanent bank register"),
+            })
         for index, item in enumerate(items):
             identity = (bank_id, index)
             if identity in seen_components:
@@ -159,6 +193,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     return {"receipt_split_evidence": linked,
             "receipt_split_exceptions": held,
             "receipt_component_status": evidence_status,
+            "absent_source_diagnostics": absent_source_diagnostics,
             "owner_deposit_evidence": deposits,
             "future_tenancy_evidence": list(future_cases.values()),
             "saved_split_receipt_count": len(saved_splits),
