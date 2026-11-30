@@ -35,7 +35,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q, tab_r, tab_s = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q, tab_r, tab_s, tab_t = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
@@ -45,7 +45,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "04M · Rent charge evidence", "04N · Opening evidence",
         "04O · Opening-date bridge", "04P · Historical KCB extension",
         "04Q · Source extension package", "04R · Consolidated bank register",
-        "04S · Tenant ledger foundation"
+        "04S · Tenant ledger foundation", "04T · Monthly reconciliation"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -1159,3 +1159,72 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             st.dataframe(pd.DataFrame(foundation["rows"]),
                          hide_index=True, width="stretch")
             st.warning(foundation["warning"])
+
+    with tab_t:
+        st.subheader("04T · Monthly tenant financial-ledger reconciliation preview")
+        st.caption(
+            "Reuses existing monthly rent, Stage 1B opening and approved 1H/1I "
+            "cleared-cheque evidence. No payer re-identification, additional "
+            "rent allocation, invoices or financial posting."
+        )
+        if st.button("Prepare monthly tenant ledger preview (NO WRITES)",
+                     key="gs04t_monthly_preview_button"):
+            try:
+                from tenancy_turnover_v1 import tenancy_register
+                from section04m_charge_evidence_preview import summarize_charge_evidence
+                from section04n_opening_evidence import opening_balance_inventory
+                from section04i_posting_readiness import cheque_posting_readiness
+                from section04_live_database_status import read_cheque_evidence, read_evidence_counts
+                from section04t_monthly_reconciliation import reconcile_monthly_evidence
+                if tenancy_frame is None or period_start is None or period_end is None:
+                    raise ValueError("Original tenancy history and reporting dates required")
+                register = tenancy_register(tenancy_frame, period_start, period_end)
+                charges = summarize_charge_evidence(register, period_start, period_end)
+                openings = opening_balance_inventory(
+                    register, root / "opening_balances_v1.json", period_start
+                )
+                dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
+                approvals = cheque_posting_readiness(read_cheque_evidence(dsn))
+                count = int(read_evidence_counts(dsn)["counts"]["tenancies"])
+                st.session_state["gs04t_preview_result"] = reconcile_monthly_evidence(
+                    charges, openings, approvals, count
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04t_preview_result", None)
+                st.error(f"Monthly reconciliation preview blocked ({type(exc).__name__}): {exc}")
+        result = st.session_state.get("gs04t_preview_result")
+        if result:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Preserved tenant accounts", result["tenant_accounts"])
+            c2.metric("Monthly rent evidence rows", result["monthly_preview_rows"])
+            c3.metric("Financial postings", result["new_financial_postings"])
+            st.caption(
+                f"Original provisional rent: KSh {result['original_provisional_rent_ksh']} "
+                f"(NOT debt). Four existing approved cheque components: "
+                f"KSh {result['approved_cheque_total_ksh']} (NOT posted)."
+            )
+            st.dataframe(pd.DataFrame(result["monthly_rows"]), hide_index=True,
+                         width="stretch")
+            if result["charge_exception_tenancies"]:
+                st.warning(
+                    f"{result['charge_exception_tenancies']} tenancy charge-evidence "
+                    "exceptions are excluded from the monthly charge preview."
+                )
+            if result["rounding_disclosures"]:
+                with st.expander("Original 04M versus per-month rounding disclosures"):
+                    st.dataframe(pd.DataFrame(result["rounding_disclosures"]),
+                                 hide_index=True, width="stretch")
+            if result["outside_preview_approved_periods"]:
+                st.warning(
+                    "Some previously approved cheque periods fall outside this report "
+                    "window. They remain saved and approved, not deleted or reapplied."
+                )
+                st.dataframe(pd.DataFrame(result["outside_preview_approved_periods"]),
+                             hide_index=True, width="stretch")
+            st.markdown("**Evidence still required before a financial ledger can post**")
+            for issue in result["missing_financial_evidence"]:
+                st.write("• " + issue)
+            st.warning(
+                "This is an evidence-only monthly preview. No confirmed tenant arrears, "
+                "deposit liability, opening debt or ledger posting has been established."
+            )
