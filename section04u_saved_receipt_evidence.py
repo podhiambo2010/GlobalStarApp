@@ -14,11 +14,27 @@ KINDS = {"current_rent", "advance_rent", "security_deposit"}
 
 
 def optional_evidence_date(value):
-    """Parse optional historical metadata without losing an approved split.
+    """Parse a saved bank/lease date without modifying underlying evidence.
 
-    An invalid source date is not a validated period; it must be held for
-    review, never inferred, reallocated, or silently treated as a valid date.
+    Historical KCB receipt metadata uses DD.MM.YYYY, while the tenancy
+    calendar and other sources use YYYY-MM-DD. Never guess a date from an
+    ambiguous slash-separated value or use a parsed date to change row IDs.
+    Blank/NaN/None dates are missing evidence, not malformed dates.
     """
+    if value is None:
+        return None, False
+    if pd.isna(value):
+        return None, False
+    raw = str(value).strip()
+    if not raw or raw.lower() in {"nan", "nat", "none", "null", "n/a"}:
+        return None, False
+    if len(raw) == 10 and raw[2] == "." and raw[5] == ".":
+        parts = raw.split(".")
+        if all(part.isdigit() for part in parts):
+            try:
+                return date(int(parts[2]), int(parts[1]), int(parts[0])), False
+            except ValueError:
+                return None, True
     try:
         return day(value), False
     except (ValueError, TypeError):
