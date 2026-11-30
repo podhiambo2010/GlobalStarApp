@@ -173,6 +173,47 @@ class ExistingReceiptTests(unittest.TestCase):
         self.assertEqual(result["absent_source_diagnostics"][0]["Possible source rows"], 0)
         self.assertEqual(result["financial_postings_created"], 0)
 
+    def test_missing_saved_date_uses_reference_amount_as_diagnostic_only(self):
+        monthly, splits, bank = evidence()
+        splits["prior_export"] = {
+            "tenancy_id": "unit10", "original_amount_cents": 2500000,
+            "transaction_date": "nan", "bank_reference": "FT26311VG8BC",
+            "components": [{"kind": "security_deposit",
+                            "amount_cents": 2500000}],
+        }
+        bank = pd.concat([bank, pd.DataFrame([{
+            "Bank_Row_ID": "other_export",
+            "amount": 25000,
+            "Ref_Clean": "FT26311VG8BC",
+            "Transaction Date": "2026-10-01",
+            "Transaction Details": "Historical bank receipt",
+        }])], ignore_index=True)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        diag = result["absent_source_diagnostics"][0]
+        self.assertEqual(diag["Possible source rows"], 1)
+        self.assertEqual(diag["Saved bank date"], "Not recorded")
+        self.assertIn("date unverified", diag["Candidate rows"][0]["Diagnostic strength"])
+        self.assertFalse(next(x for x in result["receipt_component_status"]
+                              if x["Bank row ID"] == "prior_export")["Bank source matched"])
+        self.assertEqual(result["matched_split_components"], 3)
+        self.assertEqual(result["financial_postings_created"], 0)
+
+    def test_same_ref_wrong_amount_is_not_a_diagnostic_candidate(self):
+        monthly, splits, bank = evidence()
+        splits["prior_export"] = {
+            "tenancy_id": "unit10", "original_amount_cents": 2500000,
+            "bank_reference": "REPEATED",
+            "components": [{"kind": "security_deposit",
+                            "amount_cents": 2500000}],
+        }
+        bank = pd.concat([bank, pd.DataFrame([{
+            "Bank_Row_ID": "other_export", "amount": 30000,
+            "Ref_Clean": "REPEATED", "Transaction Date": "2026-10-01",
+        }])], ignore_index=True)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        self.assertEqual(result["absent_source_diagnostics"][0]["Possible source rows"], 0)
+        self.assertEqual(result["financial_postings_created"], 0)
+
     def test_missing_saved_bank_identity_without_metadata_is_not_guessed(self):
         monthly, splits, bank = evidence()
         splits["old_id"] = {
