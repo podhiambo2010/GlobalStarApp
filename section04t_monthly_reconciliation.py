@@ -105,7 +105,7 @@ def reconcile_monthly_evidence(charges, openings, approved_months, stored_tenanc
         # Original source sums per-month floats then rounds the period.
         # A one-cent rounding difference per month is not an independent charge.
         if abs(actual_total - source_total) > CENT * max(1, len(
-            [r for r in monthly if r["Tenancy ID"] == tenancy_id
+            [r for r in monthly if r["Tenancy ID"] == tenancy_id]
         )):
             raise ValueError("Monthly charges materially differ from original 04M evidence")
         if actual_total != source_total:
