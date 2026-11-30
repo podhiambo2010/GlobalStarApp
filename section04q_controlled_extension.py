@@ -171,3 +171,43 @@ END $gs04q_check$;
 -- No financial ledger table is written.
 COMMIT;
 """
+
+def verify_imported_extension(manifest, permanent_bank_frame):
+    """Read-only exact-value confirmation against the current permanent baseline."""
+    if manifest.get("account") != ACCOUNT or manifest.get("purpose") != "BANK_SOURCE_EXTENSION_ONLY_NO_RENT_POSTING":
+        raise ValueError("Invalid extension manifest")
+    rows = manifest.get("source_records", [])
+    if len(rows) != manifest.get("new_source_rows"):
+        raise ValueError("Manifest count changed")
+    fields = ("Transaction Date", "Transaction Details", "Ref_Clean", "amount", "Bank_Row_ID")
+    if not all(x in permanent_bank_frame.columns for x in fields):
+        raise ValueError("Stored bank register is missing required evidence columns")
+    by_id = {}
+    for _, r in permanent_bank_frame.iterrows():
+        key = str(r["Bank_Row_ID"])
+        if key in by_id:
+            raise ValueError("Duplicate permanent bank row ID")
+        by_id[key] = r
+    confirmed = 0
+    for src in rows:
+        rec = by_id.get(src["bank_statement_row_id"])
+        if rec is None:
+            continue
+        from section04p_historical_extension import _date
+        actual_date = _date(rec["Transaction Date"]).isoformat()
+        actual_amount = Decimal(str(rec["amount"])).quantize(Decimal("0.01"))
+        expected_amount = Decimal(src["amount"])
+        if (actual_date != src["transaction_date"]
+                or str(rec["Transaction Details"]).strip() != src["description"]
+                or str(rec["Ref_Clean"] or "").strip().upper() != src["bank_reference"]
+                or actual_amount != expected_amount):
+            raise ValueError("Imported bank movement differs from 04Q manifest: " +
+                             src["bank_statement_row_id"])
+        confirmed += 1
+    return {
+        "manifest_rows": len(rows),
+        "verified_exact_rows": confirmed,
+        "missing_rows": len(rows) - confirmed,
+        "all_imported": confirmed == len(rows),
+        "financial_postings_verified": False,
+    }
