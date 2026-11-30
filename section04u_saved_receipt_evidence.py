@@ -13,6 +13,18 @@ ZERO = Decimal("0.00")
 KINDS = {"current_rent", "advance_rent", "security_deposit"}
 
 
+def optional_evidence_date(value):
+    """Parse optional historical metadata without losing an approved split.
+
+    An invalid source date is not a validated period; it must be held for
+    review, never inferred, reallocated, or silently treated as a valid date.
+    """
+    try:
+        return day(value), False
+    except (ValueError, TypeError):
+        return None, True
+
+
 def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit_doc, tenancy_evidence=None, as_of=None):
     if not isinstance(saved_splits, dict):
         raise ValueError("Saved receipt-split register is invalid")
@@ -31,7 +43,9 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     known_tenants.update(str(x) for x in tenancy_evidence)
     future_cases = {}
     for identity, info in tenancy_evidence.items():
-        lease_start = day(info.get("lease_start"))
+        lease_start, invalid_lease_start = optional_evidence_date(info.get("lease_start"))
+        # Invalid dates in excluded/future source records are not proof of
+        # tenancy commencement; their original evidence remains unchanged.
         if report_end and lease_start and lease_start > report_end:
             future_cases[str(identity)] = {
                 "Tenancy ID": str(identity),
@@ -81,7 +95,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             # to the same physical bank row (identical transactions can recur).
             saved_ref = str(split.get("bank_reference") or "").strip().upper()
             saved_raw_date = split.get("transaction_date")
-            saved_date = None if pd.isna(saved_raw_date) else day(saved_raw_date)
+            saved_date, saved_date_invalid = optional_evidence_date(saved_raw_date)
             saved_amount = money(Decimal(original) / 100)
             candidates = []
             if saved_ref and saved_date:
@@ -94,7 +108,9 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
                     # A missing date cannot substantiate a candidate identity.
                     if pd.isna(raw_candidate_date):
                         continue
-                    candidate_date = day(raw_candidate_date)
+                    candidate_date, candidate_date_invalid = optional_evidence_date(raw_candidate_date)
+                    if candidate_date_invalid or candidate_date is None:
+                        continue
                     if (candidate_date == saved_date
                             and money(candidate["amount"]) == saved_amount):
                         candidates.append({
@@ -107,7 +123,9 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             absent_source_diagnostics.append({
                 "Saved bank row ID": bank_id,
                 "Tenancy ID": tenancy,
-                "Saved bank date": saved_date.isoformat() if saved_date else "Not recorded",
+                "Saved bank date": (saved_date.isoformat() if saved_date else
+                                    "Invalid saved date — source check required" if saved_date_invalid
+                                    else "Not recorded"),
                 "Saved bank reference": saved_ref or "Not recorded",
                 "Saved receipt (KSh)": str(saved_amount),
                 "Possible source rows": len(candidates),
@@ -122,8 +140,8 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             seen_components.add(identity)
             kind = item["kind"]
             amount = money(Decimal(item["amount_cents"]) / 100)
-            period_start = day(item.get("period_start"))
-            period_end = day(item.get("period_end"))
+            period_start, invalid_period_start = optional_evidence_date(item.get("period_start"))
+            period_end, invalid_period_end = optional_evidence_date(item.get("period_end"))
             month = (period_start.replace(day=1).isoformat()
                      if period_start else None)
             single_month = (period_start is not None and period_end is not None
@@ -131,7 +149,9 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
                             and (period_start.year, period_start.month) ==
                             (period_end.year, period_end.month))
             reason = None
-            if absent_tenancy:
+            if invalid_period_start or invalid_period_end:
+                reason = "Invalid saved period date; original split retained without monthly application"
+            elif absent_tenancy:
                 reason = "Tenancy identity absent from preserved source; decision retained"
             elif not verified:
                 reason = "Exact bank row absent from permanent register; saved evidence only"
