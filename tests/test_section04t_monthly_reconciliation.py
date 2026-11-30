@@ -65,7 +65,7 @@ class MonthlyEvidenceTests(unittest.TestCase):
         self.assertEqual(charges, original)
         self.assertEqual([r["Approved cheque rent (KSh; not posted)"]
                           for r in result["monthly_rows"]],
-                         ["20000.00", "20000.00", "30000.00", "0"])
+                         ["20000.00", "20000.00", "30000.00", "0.00"])
         self.assertTrue(all(r["Arrears"] == "NOT ESTABLISHED" for r in result["monthly_rows"]))
 
     def test_reject_changed_tenant_identity(self):
