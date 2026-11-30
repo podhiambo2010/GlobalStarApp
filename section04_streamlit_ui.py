@@ -1294,13 +1294,24 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 with st.expander("Inspect previously approved split components", expanded=False):
                     st.dataframe(pd.DataFrame(result["receipt_split_evidence"]),
                                  hide_index=True, width="stretch")
+            if result.get("receipt_component_status"):
+                with st.expander("Saved payment status by component — evidence only"):
+                    st.dataframe(pd.DataFrame(result["receipt_component_status"]),
+                                 hide_index=True, width="stretch")
             if result["receipt_split_exceptions"]:
+                status_rows = result.get("receipt_component_status", [])
+                missing_bank_rows = {
+                    x["Bank row ID"] for x in status_rows
+                    if not x["Bank source matched"]
+                }
                 st.warning(
-                    f'{len(result["receipt_split_exceptions"])} saved split component(s) '
-                    "could not be applied to a single month or verified against "
-                    "the permanent bank source; original decisions remain untouched."
+                    f'{len(missing_bank_rows)} saved receipt(s) lack an exact '
+                    "bank-source match. Other entries below may be valid deposits "
+                    "or advance rents that do not belong in a single month. "
+                    "Previously saved decisions are preserved; no new review is "
+                    "requested and nothing is posted."
                 )
-                with st.expander("Saved split evidence requiring source verification"):
+                with st.expander("Preserved evidence outside monthly charges / source pending"):
                     st.dataframe(pd.DataFrame(result["receipt_split_exceptions"]),
                                  hide_index=True, width="stretch")
             st.markdown("**Mowlem Unit 10 and Unit 13 — saved deposit evidence**")
