@@ -43,6 +43,8 @@ class StreamlitSection04Tests(unittest.TestCase):
         self.assertIn('"04N · Opening evidence"', source)
         self.assertIn('"04O · Opening-date bridge"', source)
         self.assertIn('"04P · Historical KCB extension"', source)
+        self.assertIn('"04R · Consolidated bank register"', source)
+        self.assertIn("read_04r_register", source)
         self.assertIn("historical_extension_preview(original_bank_frame, existing)", source)
         self.assertIn("read_imported_bank_baseline(", source)
         self.assertNotIn("gs04p_historical_upload", source)
