@@ -1163,8 +1163,8 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
     with tab_t:
         st.subheader("04T · Monthly tenant financial-ledger reconciliation preview")
         st.caption(
-            "Reuses existing monthly rent, Stage 1B opening and approved 1H/1I "
-            "cleared-cheque evidence. No payer re-identification, additional "
+            "Reuses existing monthly rent, Stage 1B opening, 1H/1I cheques "
+            "and saved Arrears Payment Reminders receipt splits. No new "
             "rent allocation, invoices or financial posting."
         )
         from datetime import date as _date
@@ -1208,6 +1208,24 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 preview = reconcile_monthly_evidence(
                     charges, openings, approvals, count
                 )
+                # Reuse the original Arrears Payment Reminders split register.
+                # The permanent bank source verifies exact row IDs; historical
+                # review decisions are never edited or regenerated.
+                from receipt_split_v1 import load_splits
+                from deposit_reconciliation_v1 import load_records
+                from section04p_live_bank_baseline import read_imported_bank_baseline
+                from section04u_saved_receipt_evidence import integrate_saved_receipts
+                split_path = root / "tenancy_receipt_splits_v1.json"
+                saved_splits = load_splits(split_path)
+                source_bank = read_imported_bank_baseline(dsn, "1285399528")
+                deposit_path = root / "mowlem_deposit_review.local.json"
+                # An absent local deposit file is a default template, NOT an
+                # owner-verified deposit. Never display defaults as confirmed.
+                deposit_doc = load_records(deposit_path) if deposit_path.exists() else None
+                bridge = integrate_saved_receipts(
+                    preview["monthly_rows"], saved_splits, source_bank, deposit_doc
+                )
+                preview.update(bridge)
                 preview["ledger_window_start"] = ledger_start.isoformat()
                 preview["ledger_window_end"] = ledger_end.isoformat()
                 st.session_state["gs04t_preview_result"] = preview
@@ -1242,6 +1260,39 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             )
             st.dataframe(pd.DataFrame(result["monthly_rows"]), hide_index=True,
                          width="stretch")
+            st.markdown("**Previously reviewed receipt splits — not new allocations**")
+            st.caption(
+                "Saved from Arrears Payment Reminders. Current rent, advance rent "
+                "and refundable security deposits remain distinct. Nothing is posted."
+            )
+            c_split, c_verified = st.columns(2)
+            c_split.metric("Saved split bank receipts", result["saved_split_receipt_count"])
+            c_verified.metric("Exact-source verified split components",
+                              result["matched_split_components"])
+            if result["receipt_split_evidence"]:
+                with st.expander("Inspect previously approved split components", expanded=False):
+                    st.dataframe(pd.DataFrame(result["receipt_split_evidence"]),
+                                 hide_index=True, width="stretch")
+            if result["receipt_split_exceptions"]:
+                st.warning(
+                    f'{len(result["receipt_split_exceptions"])} saved split component(s) '
+                    "could not be applied to a single month or verified against "
+                    "the permanent bank source; original decisions remain untouched."
+                )
+                with st.expander("Saved split evidence requiring source verification"):
+                    st.dataframe(pd.DataFrame(result["receipt_split_exceptions"]),
+                                 hide_index=True, width="stretch")
+            st.markdown("**Mowlem Unit 10 and Unit 13 — saved deposit evidence**")
+            if result["owner_deposit_evidence"]:
+                st.dataframe(pd.DataFrame(result["owner_deposit_evidence"]),
+                             hide_index=True, width="stretch")
+                st.caption(
+                    "Unit-level deposit attestations are shown separately; they "
+                    "are not added to monthly rent, split receipt totals or arrears."
+                )
+            else:
+                st.info("No saved Mowlem deposit review file found. No owner deposit "
+                        "confirmation is inferred from the default template.")
             if result["charge_exception_tenancies"]:
                 st.warning(
                     f"{result['charge_exception_tenancies']} tenancy charge-evidence "
