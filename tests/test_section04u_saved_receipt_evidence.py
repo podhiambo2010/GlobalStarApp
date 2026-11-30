@@ -30,6 +30,38 @@ def evidence():
 
 
 class ExistingReceiptTests(unittest.TestCase):
+    def test_historical_kcb_day_month_year_dates_are_valid_metadata(self):
+        from section04u_saved_receipt_evidence import optional_evidence_date
+        from datetime import date
+        for raw, expected in [
+            ("29.09.2026", date(2026, 9, 29)),
+            ("07.11.2026", date(2026, 11, 7)),
+            ("23.11.2026", date(2026, 11, 23)),
+            ("2026-11-23", date(2026, 11, 23)),
+        ]:
+            self.assertEqual(optional_evidence_date(raw), (expected, False))
+        self.assertEqual(optional_evidence_date("31.02.2026"), (None, True))
+        self.assertEqual(optional_evidence_date("nan"), (None, False))
+
+    def test_saved_receipt_ddmmyyyy_date_can_identify_diagnostic_candidate_only(self):
+        monthly, splits, bank = evidence()
+        splits["saved_prior_export"] = {
+            "tenancy_id": "unit10", "original_amount_cents": 2500000,
+            "transaction_date": "29.09.2026", "bank_reference": "KCB987",
+            "components": [{"kind": "security_deposit", "amount_cents": 2500000}],
+        }
+        bank = pd.concat([bank, pd.DataFrame([{
+            "Bank_Row_ID": "different_bank_row", "amount": 25000,
+            "Ref_Clean": "KCB987", "Transaction Date": "2026-09-29",
+        }])], ignore_index=True)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        diag = result["absent_source_diagnostics"][0]
+        self.assertEqual(diag["Saved bank date"], "2026-09-29")
+        self.assertEqual(diag["Possible source rows"], 1)
+        self.assertIn("NOT identity verified", diag["Candidate rows"][0]["Diagnostic strength"])
+        self.assertEqual(result["matched_split_components"], 3)
+        self.assertEqual(result["financial_postings_created"], 0)
+
     def test_split_categories_not_merged_into_rent_or_posted(self):
         monthly, splits, bank = evidence()
         before_splits = deepcopy(splits)
