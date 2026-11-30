@@ -48,6 +48,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     totals = defaultdict(lambda: defaultdict(lambda: ZERO))
     linked = []
     held = []
+    evidence_status = []
     seen_components = set()
     for bank_id, split in saved_splits.items():
         bank_id = str(bank_id)
@@ -105,6 +106,24 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
                 key = (tenancy, month) if kind != "security_deposit" else None
                 if key is not None:
                     totals[key][kind] += amount
+            # A saved security deposit never belongs in the monthly rent
+            # allocation exceptions merely for having no rental month.
+            if absent_tenancy:
+                display_status = "Tenancy identity needs source check"
+            elif not verified:
+                display_status = "Bank-source row not present — evidence retained"
+            elif kind == "security_deposit":
+                display_status = "Saved security deposit — separate from rent"
+            elif reason:
+                display_status = "Saved rental period requires schedule reconciliation"
+            else:
+                display_status = "Saved component linked — not posted"
+            evidence_status.append({
+                "Bank row ID": bank_id, "Tenancy ID": tenancy,
+                "Component": kind, "Amount (KSh)": str(amount),
+                "Status": display_status,
+                "Bank source matched": verified,
+            })
             if tenancy in future_cases:
                 future = future_cases[tenancy]
                 column = {
@@ -139,6 +158,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     # to receipt-split totals, nor be copied into monthly rent charges.
     return {"receipt_split_evidence": linked,
             "receipt_split_exceptions": held,
+            "receipt_component_status": evidence_status,
             "owner_deposit_evidence": deposits,
             "future_tenancy_evidence": list(future_cases.values()),
             "saved_split_receipt_count": len(saved_splits),
