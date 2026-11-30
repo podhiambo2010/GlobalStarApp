@@ -42,6 +42,41 @@ class ExistingReceiptTests(unittest.TestCase):
         self.assertEqual(result["financial_postings_created"], 0)
         self.assertEqual(result["matched_split_components"], 3)
 
+    def test_saved_receipt_register_preserves_one_row_per_prior_decision(self):
+        monthly, splits, bank = evidence()
+        untouched = deepcopy(splits)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        rows = result["saved_receipt_register"]
+        self.assertEqual(len(rows), 2)
+        by_id = {row["Saved bank row ID"]: row for row in rows}
+        self.assertEqual(by_id["creditA"]["Original receipt (KSh)"], "31000.00")
+        self.assertEqual(by_id["creditA"]["Saved current rent (KSh)"], "25000.00")
+        self.assertEqual(by_id["creditA"]["Saved refundable deposit (KSh)"], "6000.00")
+        self.assertEqual(by_id["creditA"]["Saved advance rent (KSh)"], "0.00")
+        self.assertIn("verified", by_id["creditA"]["Source status"])
+        self.assertEqual(splits, untouched)
+        self.assertEqual(result["financial_postings_created"], 0)
+
+    def test_candidate_is_displayed_but_not_verified_on_saved_register(self):
+        monthly, splits, bank = evidence()
+        splits["old_id"] = {
+            "tenancy_id": "unit10", "original_amount_cents": 2500000,
+            "bank_reference": "SAME",
+            "components": [{"kind": "security_deposit", "amount_cents": 2500000}],
+        }
+        bank = pd.concat([bank, pd.DataFrame([{
+            "Bank_Row_ID": "new_id", "amount": 25000,
+            "Ref_Clean": "SAME", "Transaction Date": "2026-10-01",
+        }])], ignore_index=True)
+        result = integrate_saved_receipts(monthly, splits, bank, None)
+        old = next(row for row in result["saved_receipt_register"]
+                   if row["Saved bank row ID"] == "old_id")
+        self.assertEqual(old["Candidate rows"], 1)
+        self.assertIn("NOT verified", old["Source status"])
+        self.assertEqual(old["Saved refundable deposit (KSh)"], "25000.00")
+        self.assertEqual(result["matched_split_components"], 3)
+        self.assertEqual(result["financial_postings_created"], 0)
+
     def test_absent_source_is_not_financially_verified(self):
         monthly, splits, bank = evidence()
         result = integrate_saved_receipts(monthly, splits, bank.iloc[:1], None)
