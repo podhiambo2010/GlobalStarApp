@@ -1314,6 +1314,34 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 with st.expander("Preserved evidence outside monthly charges / source pending"):
                     st.dataframe(pd.DataFrame(result["receipt_split_exceptions"]),
                                  hide_index=True, width="stretch")
+            missing_diagnostics = result.get("absent_source_diagnostics", [])
+            if missing_diagnostics:
+                st.markdown("**Saved receipt IDs absent from the permanent bank register**")
+                st.caption(
+                    "Read-only search using the saved bank date, reference and amount. "
+                    "A candidate is NOT an identity match or permission to post. "
+                    "No saved splits, tenancy identities or bank rows are changed."
+                )
+                diagnostic_summary = [
+                    {key: val for key, val in entry.items() if key != "Candidate rows"}
+                    for entry in missing_diagnostics
+                ]
+                st.dataframe(pd.DataFrame(diagnostic_summary),
+                             hide_index=True, width="stretch")
+                candidates = [
+                    {"Saved bank row ID": entry["Saved bank row ID"], **candidate,
+                     "Verification": "CANDIDATE ONLY — identity not established"}
+                    for entry in missing_diagnostics
+                    for candidate in entry["Candidate rows"]
+                ]
+                if candidates:
+                    with st.expander("Inspect possible bank-row candidates (NOT verified)"):
+                        st.dataframe(pd.DataFrame(candidates),
+                                     hide_index=True, width="stretch")
+                else:
+                    st.info("No matching bank date/reference/amount candidates in the "
+                            "currently preserved source rows. Saved receipt decisions "
+                            "remain available for comparison with future bank statements.")
             st.markdown("**Mowlem Unit 10 and Unit 13 — saved deposit evidence**")
             if result["owner_deposit_evidence"]:
                 st.dataframe(pd.DataFrame(result["owner_deposit_evidence"]),
