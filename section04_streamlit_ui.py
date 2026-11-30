@@ -1356,6 +1356,30 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     st.info("No matching reference/amount candidates in the "
                             "currently preserved source rows. Saved receipt decisions "
                             "remain available for comparison with future bank statements.")
+            if missing_diagnostics:
+                from section04v_receipt_identity_reconciliation import assess_receipt_identities
+                identity_review = assess_receipt_identities(
+                    missing_diagnostics, result.get("saved_receipt_register", [])
+                )
+                st.markdown("**04V · Saved-receipt cross-export identity reconciliation (READ ONLY)**")
+                st.caption(
+                    "Shows old and permanent bank row IDs side by side, the original "
+                    "tenant/receipt evidence and any conflicting metadata. Even one "
+                    "date/reference/amount candidate is NOT a durable identity "
+                    "link: original KCB statement provenance still requires "
+                    "independent verification. No saved decisions or source IDs "
+                    "are changed."
+                )
+                v1, v2, v3 = st.columns(3)
+                v1.metric("Unique metadata candidates", identity_review["unique_metadata_candidates"])
+                v2.metric("Identity cases held", identity_review["held_cases"])
+                v3.metric("Permanent links created", identity_review["durable_links_created"])
+                st.dataframe(pd.DataFrame(identity_review["rows"]),
+                             hide_index=True, width="stretch")
+                st.info(
+                    "Identity links remain pending original-export verification. "
+                    "This report neither authorizes a bank-row alias nor posts rent."
+                )
             st.markdown("**Mowlem Unit 10 and Unit 13 — saved deposit evidence**")
             if result["owner_deposit_evidence"]:
                 st.dataframe(pd.DataFrame(result["owner_deposit_evidence"]),
