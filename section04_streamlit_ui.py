@@ -35,7 +35,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
@@ -43,7 +43,8 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "04I · Posting readiness", "04J · Ledger preflight",
         "04K · Ledger sources", "04L · Ledger reconciliation",
         "04M · Rent charge evidence", "04N · Opening evidence",
-        "04O · Opening-date bridge", "04P · Historical KCB extension"
+        "04O · Opening-date bridge", "04P · Historical KCB extension",
+        "04Q · Source extension package"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -940,3 +941,77 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 _show_table_rows(rows, "No source movements in this comparison category.")
                 st.warning(coverage["gap_warning"])
                 st.caption(historical["warning"])
+
+    with tab_q:
+        st.subheader("04Q · Controlled bank-source extension — review package")
+        st.caption(
+            "Reuses the main uploaded KCB statement and permanent 04K bank register. "
+            "Does not re-identify tenants, re-review cheques, allocate payments or post rent."
+        )
+        st.warning(
+            "This screen generates a proposed SQL import package, but never executes it. "
+            "An authorized database operator must independently verify source account, "
+            "original file, overlap, schema and proposed movements before execution."
+        )
+        if st.button("Validate source extension manifest (NO WRITES)", key="gs04q_validate"):
+            try:
+                from section04p_live_bank_baseline import read_imported_bank_baseline
+                from section04q_controlled_extension import build_extension_manifest
+                if original_bank_frame is None:
+                    raise ValueError("Upload a KCB statement using the main portal sidebar first")
+                baseline = read_imported_bank_baseline(
+                    st.secrets.get("GS_V1_READONLY_DSN", "")
+                )
+                manifest = build_extension_manifest(original_bank_frame, baseline)
+                st.session_state["gs04q_manifest"] = manifest
+                st.session_state["gs04q_ids"] = original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+            except Exception as exc:
+                st.session_state.pop("gs04q_manifest", None)
+                st.session_state.pop("gs04q_ids", None)
+                st.error(f"Extension preparation blocked ({type(exc).__name__}): {exc}")
+        manifest = st.session_state.get("gs04q_manifest")
+        if manifest:
+            incoming_ids = (
+                original_bank_frame["Bank_Row_ID"].astype(str).tolist()
+                if original_bank_frame is not None else []
+            )
+            if incoming_ids != st.session_state.get("gs04q_ids"):
+                st.warning("The uploaded statement has changed. Validate the extension again.")
+            else:
+                a, b, c = st.columns(3)
+                a.metric("Candidate movements — not yet imported", manifest["new_source_rows"])
+                b.metric("Previously stored — excluded", manifest["overlap_already_preserved"])
+                c.metric("Identity conflicts", manifest["source_identity_conflicts"])
+                st.write("Candidate signed bank-movement total (KSh):", manifest["new_source_total_ksh"])
+                st.write("Extension manifest fingerprint:", manifest["manifest_sha256"])
+                if manifest["new_source_rows"]:
+                    st.dataframe(pd.DataFrame(manifest["source_records"]), hide_index=True, width="stretch")
+                    st.download_button(
+                        "Download 04Q source manifest (JSON — NO WRITES)",
+                        data=json.dumps(manifest, ensure_ascii=False, indent=2),
+                        file_name="GSIL_04Q_bank_source_extension_manifest.json",
+                        mime="application/json", key="gs04q_manifest_download"
+                    )
+                    from section04q_controlled_extension import build_controlled_sql
+                    try:
+                        sql_package = build_controlled_sql(manifest)
+                    except (ValueError, KeyError, TypeError) as exc:
+                        st.error(f"Controlled SQL preparation blocked: {exc}")
+                    else:
+                        st.download_button(
+                            "Download controlled 04Q SQL (NOT EXECUTED)",
+                            data=sql_package,
+                            file_name="GSIL_04Q_bank_source_extension_REVIEW_ONLY.sql",
+                            mime="text/plain", key="gs04q_sql_download"
+                        )
+                        st.info(
+                            "SQL is prepared for independent, separately authorized execution; "
+                            "downloading it does not import bank movements. "
+                            "A follow-up live verification is required after any import."
+                        )
+                else:
+                    st.success("No new distinct movements to stage; existing source register is unchanged.")
+                st.caption(
+                    "The 1 September 2025 Stage 1B checkpoint, 131 historical decision events, "
+                    "cheque clearance and approved monthly allocations are unaffected."
+                )
