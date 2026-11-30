@@ -1281,6 +1281,18 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                              hide_index=True, width="stretch")
             else:
                 st.info("No future tenancies in the preserved tenancy history for this date.")
+            st.markdown("**Saved receipts — consolidated earlier decisions**")
+            st.caption(
+                "One row per already-saved bank receipt, showing the original "
+                "current-rent, advance-rent and refundable-deposit split. "
+                "A potential bank match remains unverified until exact source "
+                "identity is established. No fresh allocation or posting."
+            )
+            if result.get("saved_receipt_register"):
+                receipt_view = pd.DataFrame(result["saved_receipt_register"])
+                st.dataframe(receipt_view, hide_index=True, width="stretch")
+            else:
+                st.info("No saved receipt splits found in the existing review register.")
             st.markdown("**Previously reviewed receipt splits — not new allocations**")
             st.caption(
                 "Saved from Arrears Payment Reminders. Current rent, advance rent "
