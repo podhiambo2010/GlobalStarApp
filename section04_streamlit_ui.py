@@ -1167,6 +1167,24 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             "cleared-cheque evidence. No payer re-identification, additional "
             "rent allocation, invoices or financial posting."
         )
+        from datetime import date as _date
+        from section04t_accounting_period import STAGE1B_START, accounting_window
+        st.info(
+            "Ledger accounting starts at the preserved 1 September 2025 Stage 1B "
+            "checkpoint, independently of the uploaded KCB statement. "
+            "The ledger preview ending date can be selected below; bank uploads "
+            "do not change it. This does not verify missing bank coverage."
+        )
+        accounting_end = st.date_input(
+            "Ledger preview through (inclusive; independent of bank statement)",
+            value=_date.today(), min_value=STAGE1B_START,
+            key="gs04t_accounting_end",
+        )
+        ledger_start, ledger_end = accounting_window(accounting_end)
+        st.caption(
+            f"Ledger preview: {ledger_start:%d %b %Y} — {ledger_end:%d %b %Y}. "
+            "Stage 1B opening evidence remains dated 1 September 2025."
+        )
         if st.button("Prepare monthly tenant ledger preview (NO WRITES)",
                      key="gs04t_monthly_preview_button"):
             try:
@@ -1176,24 +1194,43 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 from section04i_posting_readiness import cheque_posting_readiness
                 from section04_live_database_status import read_cheque_evidence, read_evidence_counts
                 from section04t_monthly_reconciliation import reconcile_monthly_evidence
-                if tenancy_frame is None or period_start is None or period_end is None:
-                    raise ValueError("Original tenancy history and reporting dates required")
-                register = tenancy_register(tenancy_frame, period_start, period_end)
-                charges = summarize_charge_evidence(register, period_start, period_end)
+                if tenancy_frame is None:
+                    raise ValueError("Original tenancy history is required")
+                # 04T never uses the uploaded bank statement's date bounds.
+                register = tenancy_register(tenancy_frame, ledger_start, ledger_end)
+                charges = summarize_charge_evidence(register, ledger_start, ledger_end)
                 openings = opening_balance_inventory(
-                    register, root / "opening_balances_v1.json", period_start
+                    register, root / "opening_balances_v1.json", STAGE1B_START
                 )
                 dsn = st.secrets.get("GS_V1_READONLY_DSN", "")
                 approvals = cheque_posting_readiness(read_cheque_evidence(dsn))
                 count = int(read_evidence_counts(dsn)["counts"]["tenancies"])
-                st.session_state["gs04t_preview_result"] = reconcile_monthly_evidence(
+                preview = reconcile_monthly_evidence(
                     charges, openings, approvals, count
                 )
+                preview["ledger_window_start"] = ledger_start.isoformat()
+                preview["ledger_window_end"] = ledger_end.isoformat()
+                st.session_state["gs04t_preview_result"] = preview
             except Exception as exc:
                 st.session_state.pop("gs04t_preview_result", None)
                 st.error(f"Monthly reconciliation preview blocked ({type(exc).__name__}): {exc}")
         result = st.session_state.get("gs04t_preview_result")
+        if result and (
+            result.get("ledger_window_start") != ledger_start.isoformat()
+            or result.get("ledger_window_end") != ledger_end.isoformat()
+        ):
+            st.info(
+                "The ledger accounting end date changed, or this is an older "
+                "preview. Use Prepare to refresh the evidence for these dates."
+            )
+            result = None
         if result:
+            st.caption(
+                "Accounting period used: "
+                f"{result['ledger_window_start']} through "
+                f"{result['ledger_window_end']}. "
+                "Not determined by the uploaded KCB statement."
+            )
             c1, c2, c3 = st.columns(3)
             c1.metric("Preserved tenant accounts", result["tenant_accounts"])
             c2.metric("Monthly rent evidence rows", result["monthly_preview_rows"])
