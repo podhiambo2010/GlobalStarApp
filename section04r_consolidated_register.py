@@ -3,7 +3,7 @@
 Reuses 04K/04Q sources and verified decision history; never rematches payer names,
 changes historical decisions, assumes a rental allocation or posts rent.
 """
-from collections import Counter
+from collections import defaultdict
 from decimal import Decimal
 import pandas as pd
 
@@ -29,7 +29,7 @@ def consolidate_register(movements, evidence, expected_event_count=131):
         raise ValueError("Missing bank amounts")
     if len(evidence) != expected_event_count:
         raise ValueError("Preserved historical decision event count changed")
-    recent = {}
+    recent = defaultdict(dict)
     historical = set()
     cleared_cheques = set()
     for item in evidence:
@@ -44,19 +44,29 @@ def consolidate_register(movements, evidence, expected_event_count=131):
             continue
         rowid = str(rowid)
         if kind in CURRENT_KINDS:
-            if rowid in recent:
-                raise ValueError("Conflicting current review identities for bank row " + rowid)
-            recent[rowid] = item
+            # A split and an individual review are distinct evidence layers
+            # of one bank movement, not conflicting source transactions.
+            previous = recent[rowid].get(kind)
+            if previous is not None:
+                if previous != item:
+                    raise ValueError("Conflicting records within " + kind + " for bank row " + rowid)
+                raise ValueError("Duplicate record within " + kind + " for bank row " + rowid)
+            recent[rowid][kind] = item
         elif kind in HISTORICAL_KINDS:
             historical.add(rowid)
     known = set(bank["Bank_Row_ID"])
     categories = []
     labels = []
+    saved_layers = []
     for _, row in bank.iterrows():
         rowid = row["Bank_Row_ID"]
         if rowid in recent:
             categories.append("Reviewed / History")
-            labels.append(str(recent[rowid].get("decision_class") or "Saved review"))
+            layers = recent[rowid]
+            labels.append("; ".join(
+                f"{kind}: {layers[kind].get('decision_class') or 'Saved review'}"
+                for kind in sorted(layers)
+            ))
         elif rowid in cleared_cheques:
             categories.append("Approved cheque — history")
             labels.append("Successful cleared cheque; prior rent approval retained, ledger pending")
@@ -69,8 +79,10 @@ def consolidate_register(movements, evidence, expected_event_count=131):
         else:
             categories.append("No saved review")
             labels.append("Unreviewed source credit; rental purpose unconfirmed")
+        saved_layers.append(", ".join(sorted(recent.get(rowid, {}))))
     bank["Register category"] = categories
     bank["Saved decision"] = labels
+    bank["Saved review layers"] = saved_layers
     bank["Transaction Date"] = pd.to_datetime(bank["Transaction Date"]).dt.strftime("%Y-%m-%d")
     date_min, date_max = bank["Transaction Date"].min(), bank["Transaction Date"].max()
     months_seen = set(bank["Transaction Date"].str.slice(0, 7))
@@ -82,6 +94,8 @@ def consolidate_register(movements, evidence, expected_event_count=131):
         "bank_rows": len(bank),
         "historical_events": len(evidence),
         "reviewed_rows": sum(bank["Register category"] == "Reviewed / History"),
+        "multi_layer_review_rows": sum(len(layers) > 1 for rid, layers in recent.items()
+                                       if rid in known),
         "unreviewed_credit_rows": sum(bank["Register category"] == "No saved review"),
         "historical_only_rows": sum(bank["Register category"] == "Historical evidence — inspect"),
         "approved_cheque_rows": sum(bank["Register category"] == "Approved cheque — history"),
