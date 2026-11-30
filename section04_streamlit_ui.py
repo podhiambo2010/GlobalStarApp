@@ -35,7 +35,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "Protected JSON backup folder", value=str(DEFAULT_BACKUP), key="gs04_backup"
     )).expanduser()
     root = Path(root)
-    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q = st.tabs([
+    tab_a, tab_b, tab_c, tab_d, tab_e, tab_f, tab_g, tab_h, tab_i, tab_j, tab_k, tab_l, tab_m, tab_n, tab_o, tab_p, tab_q, tab_r = st.tabs([
         "04A · Evidence verification", "04B · Consolidated staging",
         "04C · Database readiness", "04D · Import preview",
         "04E · Recognize prior bank reviews", "04F · Credit screening",
@@ -44,7 +44,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
         "04K · Ledger sources", "04L · Ledger reconciliation",
         "04M · Rent charge evidence", "04N · Opening evidence",
         "04O · Opening-date bridge", "04P · Historical KCB extension",
-        "04Q · Source extension package"
+        "04Q · Source extension package", "04R · Consolidated bank register"
     ])
     with tab_a:
         st.subheader("04A · Verify prior reviews and source audit")
@@ -1045,3 +1045,67 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                     "The 1 September 2025 Stage 1B checkpoint, 131 historical decision events, "
                     "cheque clearance and approved monthly allocations are unaffected."
                 )
+
+    with tab_r:
+        st.subheader("04R · Consolidated permanent KCB bank register")
+        st.caption(
+            "Reads every stored bank movement and the preserved historical decision "
+            "events directly from Supabase. Classification is by exact bank-row "
+            "identity, never by shared bank reference. No new approvals or financial postings."
+        )
+        if st.button("Refresh permanent register (READ ONLY)", key="gs04r_refresh"):
+            try:
+                from section04r_consolidated_register import read_04r_register
+                st.session_state["gs04r_report"] = read_04r_register(
+                    st.secrets.get("GS_V1_READONLY_DSN", "")
+                )
+            except Exception as exc:
+                st.session_state.pop("gs04r_report", None)
+                st.error(f"Consolidated register could not be verified ({type(exc).__name__}): {exc}")
+        report_r = st.session_state.get("gs04r_report")
+        if report_r:
+            cols = st.columns(4)
+            cols[0].metric("Stored bank movements", report_r["bank_rows"])
+            cols[1].metric("Historical decision events", report_r["historical_events"])
+            cols[2].metric("Saved reviewed bank rows", report_r["reviewed_rows"])
+            cols[3].metric("Unreviewed incoming credits", report_r["unreviewed_credit_rows"])
+            st.caption(
+                f"Bank account 1285399528 | Observed dates: {report_r['observed_first']} "
+                f"to {report_r['observed_last']}. These dates do NOT prove continuous coverage."
+            )
+            st.write(
+                f"Bank credits KSh {report_r['incoming_ksh']:,.2f}; "
+                f"debits KSh {report_r['outgoing_ksh']:,.2f}; "
+                f"net movement KSh {report_r['net_ksh']:,.2f}. "
+                "Net movement is not a verified closing bank balance."
+            )
+            st.info(
+                f"Historical-only rows: {report_r['historical_only_rows']}; "
+                f"bank debit information: {report_r['debit_info_rows']}; "
+                f"review/audit identities not present in this stored bank source: "
+                f"{report_r['historical_event_rows_absent']}. "
+                "Absent historical rows remain historical evidence, not new rent tasks."
+            )
+            if report_r["months_without_movements"]:
+                st.warning(
+                    "No recorded movement for these calendar months between observed "
+                    "bounds: " + ", ".join(report_r["months_without_movements"]) +
+                    ". Verify actual statement continuity separately."
+                )
+            st.markdown("**Permanent movements and saved review status**")
+            categories = ["All movements", "Reviewed / History",
+                          "Historical evidence — inspect", "No saved review",
+                          "Bank debit — information"]
+            chosen = st.selectbox("Show stored movement category", categories,
+                                  key="gs04r_filter")
+            stored_rows = report_r["rows"]
+            if chosen != "All movements":
+                stored_rows = stored_rows[stored_rows["Register category"] == chosen]
+            _show_table_rows(stored_rows.to_dict("records"),
+                             "No movements in this stored category.")
+            st.warning(
+                "Source preservation is not rent posting. Previously approved Mash and "
+                "Dreamline cheque-rent allocations remain approved but unposted. "
+                "Tenant charges, opening balances and security deposits must be reconciled "
+                "before financial balances or arrears are established."
+            )
