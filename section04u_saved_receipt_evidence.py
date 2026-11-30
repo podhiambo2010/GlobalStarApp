@@ -64,6 +64,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     linked = []
     held = []
     evidence_status = []
+    receipt_register = []
     absent_source_diagnostics = []
     seen_components = set()
     for bank_id, split in saved_splits.items():
@@ -88,6 +89,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             future_cases[tenancy]["Saved split receipts"] += 1
         if source is not None and not verified:
             raise ValueError("Saved split conflicts with permanent bank amount: " + bank_id)
+        candidates = []
         if source is None:
             # A historical review may use an ID from a later statement export.
             # This is *only* a diagnostic comparison, never an ID migration.
@@ -97,7 +99,6 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             saved_raw_date = split.get("transaction_date")
             saved_date, saved_date_invalid = optional_evidence_date(saved_raw_date)
             saved_amount = money(Decimal(original) / 100)
-            candidates = []
             # Historical split JSON sometimes has no usable bank date. Search
             # reference + amount in that case, but label the weaker evidence:
             # neither a partial nor complete metadata match is an identity link.
@@ -150,6 +151,42 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
                     if saved_date is None else "Saved transaction date recorded"
                 ),
             })
+        tenant_info = tenancy_evidence.get(tenancy, {})
+        if not isinstance(tenant_info, dict):
+            tenant_info = {}
+        receipt_register.append({
+            "Tenant": str(tenant_info.get("tenant") or
+                          next((r.get("Tenant", "") for r in monthly_rows
+                                if str(r.get("Tenancy ID")) == tenancy), "")),
+            "Unit": str(tenant_info.get("unit") or
+                        next((r.get("Unit", "") for r in monthly_rows
+                              if str(r.get("Tenancy ID")) == tenancy), "")),
+            "Tenancy ID": tenancy,
+            "Saved bank row ID": bank_id,
+            "Bank reference": str(split.get("bank_reference") or "Not recorded"),
+            "Recorded bank date": str(split.get("transaction_date") or "Not recorded"),
+            "Original receipt (KSh)": str(money(Decimal(original) / 100)),
+            "Saved current rent (KSh)": str(money(
+                Decimal(sum(x["amount_cents"] for x in items
+                            if x["kind"] == "current_rent")) / 100)),
+            "Saved advance rent (KSh)": str(money(
+                Decimal(sum(x["amount_cents"] for x in items
+                            if x["kind"] == "advance_rent")) / 100)),
+            "Saved refundable deposit (KSh)": str(money(
+                Decimal(sum(x["amount_cents"] for x in items
+                            if x["kind"] == "security_deposit")) / 100)),
+            "Source status": (
+                "Exact bank-row ID and amount verified" if verified else
+                "Possible source candidate — identity NOT verified" if candidates else
+                "Saved decision; source bank row not found"),
+            "Candidate rows": len(candidates),
+            "Tenancy status": (
+                "Future lease — rent not begun" if tenancy in future_cases else
+                "Tenancy evidence incomplete" if absent_tenancy else
+                "Existing tenancy evidence"),
+            "Original review reason": str(split.get("evidence") or ""),
+            "Financial posting": "NONE — preserved evidence only",
+        })
         for index, item in enumerate(items):
             identity = (bank_id, index)
             if identity in seen_components:
@@ -236,7 +273,8 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
         deposits = overview_rows(deposit_doc)
     # Unit attestations are a separate evidence layer. They must not be added
     # to receipt-split totals, nor be copied into monthly rent charges.
-    return {"receipt_split_evidence": linked,
+    return {"saved_receipt_register": receipt_register,
+            "receipt_split_evidence": linked,
             "receipt_split_exceptions": held,
             "receipt_component_status": evidence_status,
             "absent_source_diagnostics": absent_source_diagnostics,
