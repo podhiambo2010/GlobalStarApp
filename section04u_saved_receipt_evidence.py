@@ -6,6 +6,7 @@ deposit attestations are evidence; they do not post rent or create liabilities.
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
+import pandas as pd
 from section04t_monthly_reconciliation import money, day
 
 ZERO = Decimal("0.00")
@@ -79,14 +80,22 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             # Even all three matching fields do not prove that two exports refer
             # to the same physical bank row (identical transactions can recur).
             saved_ref = str(split.get("bank_reference") or "").strip().upper()
-            saved_date = day(split.get("transaction_date"))
+            saved_raw_date = split.get("transaction_date")
+            saved_date = None if pd.isna(saved_raw_date) else day(saved_raw_date)
             saved_amount = money(Decimal(original) / 100)
             candidates = []
             if saved_ref and saved_date:
                 for candidate_id, candidate in rows_by_id.items():
                     candidate_ref = str(candidate.get("Ref_Clean") or "").strip().upper()
-                    candidate_date = day(candidate.get("Transaction Date"))
-                    if (candidate_ref == saved_ref and candidate_date == saved_date
+                    if candidate_ref != saved_ref:
+                        continue
+                    raw_candidate_date = candidate.get("Transaction Date")
+                    # Test fixtures and partial source exports can contain NaN/NaT.
+                    # A missing date cannot substantiate a candidate identity.
+                    if pd.isna(raw_candidate_date):
+                        continue
+                    candidate_date = day(raw_candidate_date)
+                    if (candidate_date == saved_date
                             and money(candidate["amount"]) == saved_amount):
                         candidates.append({
                             "Bank row ID": candidate_id,
