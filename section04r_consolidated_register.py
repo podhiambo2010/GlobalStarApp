@@ -31,9 +31,15 @@ def consolidate_register(movements, evidence, expected_event_count=131):
         raise ValueError("Preserved historical decision event count changed")
     recent = {}
     historical = set()
+    cleared_cheques = set()
     for item in evidence:
         kind = item["source_kind"]
         rowid = item.get("historical_bank_row_id")
+        if kind == "cheque_allocation":
+            payload = item.get("decision_payload") or {}
+            successful = payload.get("successful_credit_row_id")
+            if successful:
+                cleared_cheques.add(str(successful))
         if rowid is None:
             continue
         rowid = str(rowid)
@@ -51,6 +57,9 @@ def consolidate_register(movements, evidence, expected_event_count=131):
         if rowid in recent:
             categories.append("Reviewed / History")
             labels.append(str(recent[rowid].get("decision_class") or "Saved review"))
+        elif rowid in cleared_cheques:
+            categories.append("Approved cheque — history")
+            labels.append("Successful cleared cheque; prior rent approval retained, ledger pending")
         elif rowid in historical:
             categories.append("Historical evidence — inspect")
             labels.append("Earlier audit or cheque evidence; not a new decision")
@@ -75,6 +84,7 @@ def consolidate_register(movements, evidence, expected_event_count=131):
         "reviewed_rows": sum(bank["Register category"] == "Reviewed / History"),
         "unreviewed_credit_rows": sum(bank["Register category"] == "No saved review"),
         "historical_only_rows": sum(bank["Register category"] == "Historical evidence — inspect"),
+        "approved_cheque_rows": sum(bank["Register category"] == "Approved cheque — history"),
         "debit_info_rows": sum(bank["Register category"] == "Bank debit — information"),
         "historical_event_rows_absent": len((set(recent) | historical) - known),
         "observed_first": date_min,
