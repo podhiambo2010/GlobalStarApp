@@ -1222,8 +1222,18 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 # An absent local deposit file is a default template, NOT an
                 # owner-verified deposit. Never display defaults as confirmed.
                 deposit_doc = load_records(deposit_path) if deposit_path.exists() else None
+                all_charge_records = (
+                    charges["provisional_eligible_tenancies"]
+                    + charges["nonposting_exceptions"]
+                )
+                all_tenancy_evidence = {
+                    str(item["tenancy_id"]): item
+                    for item in all_charge_records
+                }
                 bridge = integrate_saved_receipts(
-                    preview["monthly_rows"], saved_splits, source_bank, deposit_doc
+                    preview["monthly_rows"], saved_splits, source_bank, deposit_doc,
+                    tenancy_evidence=all_tenancy_evidence,
+                    as_of=ledger_end,
                 )
                 preview.update(bridge)
                 preview["ledger_window_start"] = ledger_start.isoformat()
@@ -1260,6 +1270,17 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
             )
             st.dataframe(pd.DataFrame(result["monthly_rows"]), hide_index=True,
                          width="stretch")
+            st.markdown("**Future tenancies — saved deposits and payments before rent starts**")
+            st.caption(
+                "Future lease dates do not erase historical bank receipts. "
+                "Rent is zero until the lease starts; saved security deposits "
+                "and advance payments are shown without reassignment or posting."
+            )
+            if result.get("future_tenancy_evidence"):
+                st.dataframe(pd.DataFrame(result["future_tenancy_evidence"]),
+                             hide_index=True, width="stretch")
+            else:
+                st.info("No future tenancies in the preserved tenancy history for this date.")
             st.markdown("**Previously reviewed receipt splits — not new allocations**")
             st.caption(
                 "Saved from Arrears Payment Reminders. Current rent, advance rent "
