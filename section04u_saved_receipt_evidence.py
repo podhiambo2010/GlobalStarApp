@@ -98,40 +98,57 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             saved_date, saved_date_invalid = optional_evidence_date(saved_raw_date)
             saved_amount = money(Decimal(original) / 100)
             candidates = []
-            if saved_ref and saved_date:
+            # Historical split JSON sometimes has no usable bank date. Search
+            # reference + amount in that case, but label the weaker evidence:
+            # neither a partial nor complete metadata match is an identity link.
+            # The original bank-row ID remains the only verified source key.
+            if saved_ref:
                 for candidate_id, candidate in rows_by_id.items():
                     candidate_ref = str(candidate.get("Ref_Clean") or "").strip().upper()
                     if candidate_ref != saved_ref:
                         continue
+                    if money(candidate["amount"]) != saved_amount:
+                        continue
                     raw_candidate_date = candidate.get("Transaction Date")
-                    # Test fixtures and partial source exports can contain NaN/NaT.
-                    # A missing date cannot substantiate a candidate identity.
-                    if pd.isna(raw_candidate_date):
+                    candidate_date = None
+                    if not pd.isna(raw_candidate_date):
+                        candidate_date, _ = optional_evidence_date(raw_candidate_date)
+                    if saved_date and candidate_date != saved_date:
                         continue
-                    candidate_date, candidate_date_invalid = optional_evidence_date(raw_candidate_date)
-                    if candidate_date_invalid or candidate_date is None:
-                        continue
-                    if (candidate_date == saved_date
-                            and money(candidate["amount"]) == saved_amount):
-                        candidates.append({
-                            "Bank row ID": candidate_id,
-                            "Bank date": candidate_date.isoformat(),
-                            "Bank reference": candidate_ref,
-                            "Bank amount (KSh)": str(saved_amount),
-                            "Bank particulars": str(candidate.get("Transaction Details") or ""),
-                        })
+                    date_confirmed = saved_date is not None and candidate_date == saved_date
+                    candidates.append({
+                        "Bank row ID": candidate_id,
+                        "Bank date": candidate_date.isoformat() if candidate_date else "Not established",
+                        "Bank reference": candidate_ref,
+                        "Bank amount (KSh)": str(saved_amount),
+                        "Bank particulars": str(candidate.get("Transaction Details") or ""),
+                        "Diagnostic strength": (
+                            "Date + reference + amount; NOT identity verified"
+                            if date_confirmed else
+                            "Reference + amount only; date unverified; NOT identity verified"
+                        ),
+                    })
+            candidates.sort(key=lambda row: (row["Bank date"], row["Bank row ID"]))
             absent_source_diagnostics.append({
                 "Saved bank row ID": bank_id,
                 "Tenancy ID": tenancy,
                 "Saved bank date": (saved_date.isoformat() if saved_date else
-                                    "Invalid saved date — source check required" if saved_date_invalid
-                                    else "Not recorded"),
+                                    "Malformed saved date — source check required"
+                                    if saved_date_invalid else "Not recorded"),
                 "Saved bank reference": saved_ref or "Not recorded",
                 "Saved receipt (KSh)": str(saved_amount),
                 "Possible source rows": len(candidates),
                 "Candidate rows": candidates,
-                "Status": ("Candidate(s) for investigation — NOT VERIFIED"
-                           if candidates else "No exact date/reference/amount candidate in permanent bank register"),
+                "Status": (
+                    "Metadata candidate(s) only — NOT VERIFIED"
+                    if candidates else "No candidate in permanent bank register"
+                ),
+                "Date evidence": (
+                    "Saved transaction date malformed"
+                    if saved_date_invalid else
+                    "Saved transaction date not recorded"
+                    if saved_date is None else "Saved transaction date recorded"
+                ),
             })
         for index, item in enumerate(items):
             identity = (bank_id, index)
