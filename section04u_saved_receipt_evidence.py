@@ -1,0 +1,106 @@
+"""Read-only bridge from saved Stage 1 receipt splits to the 04T monthly preview.
+
+Only exact bank-row IDs establish source identity. Saved splits and owner
+deposit attestations are evidence; they do not post rent or create liabilities.
+"""
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from section04t_monthly_reconciliation import money, day
+
+ZERO = Decimal("0.00")
+KINDS = {"current_rent", "advance_rent", "security_deposit"}
+
+
+def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit_doc):
+    if not isinstance(saved_splits, dict):
+        raise ValueError("Saved receipt-split register is invalid")
+    if not hasattr(bank_movements, "iterrows"):
+        raise ValueError("Permanent bank movements must be supplied")
+    rows_by_id = {}
+    for _, entry in bank_movements.iterrows():
+        identity = str(entry["Bank_Row_ID"])
+        if identity in rows_by_id:
+            raise ValueError("Duplicate permanent bank-row identity")
+        rows_by_id[identity] = entry
+    monthly_keys = {(str(r["Tenancy ID"]), str(r["Rent month"])) for r in monthly_rows}
+    known_tenants = {k[0] for k in monthly_keys}
+    totals = defaultdict(lambda: defaultdict(lambda: ZERO))
+    linked = []
+    held = []
+    seen_components = set()
+    for bank_id, split in saved_splits.items():
+        bank_id = str(bank_id)
+        tenancy = str(split.get("tenancy_id", ""))
+        if tenancy not in known_tenants:
+            held.append({"Bank row ID": bank_id, "Tenancy ID": tenancy,
+                         "Reason": "Saved split tenancy absent from current charge preview; no reallocation"})
+            continue
+        items = split.get("components")
+        original = split.get("original_amount_cents")
+        if not isinstance(items, list) or not items or type(original) is not int or original <= 0:
+            raise ValueError("Malformed saved receipt split: " + bank_id)
+        if any(type(c.get("amount_cents")) is not int or c["amount_cents"] <= 0
+               or c.get("kind") not in KINDS for c in items):
+            raise ValueError("Malformed split component for " + bank_id)
+        if sum(c["amount_cents"] for c in items) != original:
+            raise ValueError("Saved receipt split does not sum to original credit: " + bank_id)
+        source = rows_by_id.get(bank_id)
+        verified = source is not None and money(source["amount"]) == money(Decimal(original) / 100)
+        if source is not None and not verified:
+            raise ValueError("Saved split conflicts with permanent bank amount: " + bank_id)
+        for index, item in enumerate(items):
+            identity = (bank_id, index)
+            if identity in seen_components:
+                raise ValueError("Repeated saved split component")
+            seen_components.add(identity)
+            kind = item["kind"]
+            amount = money(Decimal(item["amount_cents"]) / 100)
+            period_start = day(item.get("period_start"))
+            period_end = day(item.get("period_end"))
+            month = (period_start.replace(day=1).isoformat()
+                     if period_start else None)
+            single_month = (period_start is not None and period_end is not None
+                            and period_start <= period_end
+                            and (period_start.year, period_start.month) ==
+                            (period_end.year, period_end.month))
+            reason = None
+            if not verified:
+                reason = "Exact bank row absent from permanent register; saved evidence only"
+            elif kind != "security_deposit" and not single_month:
+                reason = "Rental component spans months or lacks period; retain without monthly apportionment"
+            elif kind != "security_deposit" and (tenancy, month) not in monthly_keys:
+                reason = "Saved period outside charge preview"
+            if reason:
+                held.append({"Bank row ID": bank_id, "Tenancy ID": tenancy,
+                             "Component": kind, "Amount (KSh)": str(amount),
+                             "Reason": reason})
+            else:
+                # Deposits remain separately classified; never enter rent totals.
+                key = (tenancy, month) if kind != "security_deposit" else None
+                if key is not None:
+                    totals[key][kind] += amount
+            linked.append({"Bank row ID": bank_id, "Tenancy ID": tenancy,
+                           "Component": kind, "Amount (KSh)": str(amount),
+                           "Period start": item.get("period_start"),
+                           "Period end": item.get("period_end"),
+                           "Bank source matched": verified,
+                           "Posting state": "EVIDENCE ONLY — NO WRITES"})
+    for row in monthly_rows:
+        key = (str(row["Tenancy ID"]), str(row["Rent month"]))
+        row["Saved split current rent (KSh; unposted)"] = str(totals[key]["current_rent"])
+        row["Saved split advance rent (KSh; held)"] = str(totals[key]["advance_rent"])
+        row["Saved security deposit"] = "Separate liability evidence — not rent"
+        row["Other historical receipts"] = "Only saved exact-row splits shown; other receipts unreconciled"
+    deposits = []
+    if deposit_doc is not None:
+        from deposit_reconciliation_v1 import overview_rows
+        deposits = overview_rows(deposit_doc)
+    # Unit attestations are a separate evidence layer. They must not be added
+    # to receipt-split totals, nor be copied into monthly rent charges.
+    return {"receipt_split_evidence": linked,
+            "receipt_split_exceptions": held,
+            "owner_deposit_evidence": deposits,
+            "saved_split_receipt_count": len(saved_splits),
+            "matched_split_components": sum(x["Bank source matched"] for x in linked),
+            "financial_postings_created": 0}
