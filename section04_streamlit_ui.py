@@ -1080,6 +1080,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 "Net movement is not a verified closing bank balance."
             )
             st.info(
+                f"Approved cleared cheques: {report_r['approved_cheque_rows']}; "
                 f"Historical-only rows: {report_r['historical_only_rows']}; "
                 f"bank debit information: {report_r['debit_info_rows']}; "
                 f"review/audit identities not present in this stored bank source: "
@@ -1094,7 +1095,7 @@ def render_section_04(root=".", original_bank_frame=None, tenancy_frame=None, pe
                 )
             st.markdown("**Permanent movements and saved review status**")
             categories = ["All movements", "Reviewed / History",
-                          "Historical evidence — inspect", "No saved review",
+                          "Approved cheque — history", "Historical evidence — inspect", "No saved review",
                           "Bank debit — information"]
             chosen = st.selectbox("Show stored movement category", categories,
                                   key="gs04r_filter")
