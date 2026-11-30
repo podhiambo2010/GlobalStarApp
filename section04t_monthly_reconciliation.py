@@ -23,7 +23,9 @@ def money(value):
 
 
 def day(value):
-    if value is None or str(value).strip() in ("", "None", "NaT"):
+    # Optional dates in historical JSON and pandas rows may be missing as
+    # None, NaN, NaT or their serialized text. None of these is a lease date.
+    if value is None or str(value).strip().lower() in ("", "none", "nan", "nat", "<na>", "null"):
         return None
     try:
         return date.fromisoformat(str(value)[:10])
