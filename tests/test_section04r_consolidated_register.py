@@ -38,6 +38,27 @@ class RegisterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"decision event count"):
             consolidate_register(self.bank,self.events,131)
 
+    def test_individual_review_and_receipt_split_same_row_are_preserved(self):
+        events = self.events + [
+            {"source_kind": "current_receipt_split",
+             "historical_bank_row_id": "a", "decision_class": "split_receipt"},
+        ]
+        result = consolidate_register(self.bank, events, 4)
+        self.assertEqual(result["reviewed_rows"], 1)
+        self.assertEqual(result["multi_layer_review_rows"], 1)
+        row = result["rows"].set_index("Bank_Row_ID").loc["a"]
+        self.assertIn("current_individual_review: assign", row["Saved decision"])
+        self.assertIn("current_receipt_split: split_receipt", row["Saved decision"])
+        self.assertEqual(result["financial_postings_created"], 0)
+
+    def test_conflicting_same_layer_still_blocks(self):
+        events = self.events + [
+            {"source_kind": "current_individual_review",
+             "historical_bank_row_id": "a", "decision_class": "exclude"},
+        ]
+        with self.assertRaisesRegex(ValueError, "Conflicting records within"):
+            consolidate_register(self.bank, events, 4)
+
     def test_same_bank_reference_never_duplicates_decision(self):
         report=consolidate_register(self.bank,self.events,3)
         self.assertEqual(report["reviewed_rows"],1)
