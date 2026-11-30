@@ -12,7 +12,7 @@ ZERO = Decimal("0.00")
 KINDS = {"current_rent", "advance_rent", "security_deposit"}
 
 
-def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit_doc):
+def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit_doc, tenancy_evidence=None, as_of=None):
     if not isinstance(saved_splits, dict):
         raise ValueError("Saved receipt-split register is invalid")
     if not hasattr(bank_movements, "iterrows"):
@@ -25,6 +25,26 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
         rows_by_id[identity] = entry
     monthly_keys = {(str(r["Tenancy ID"]), str(r["Rent month"])) for r in monthly_rows}
     known_tenants = {k[0] for k in monthly_keys}
+    tenancy_evidence = tenancy_evidence or {}
+    report_end = day(as_of) if as_of is not None else None
+    known_tenants.update(str(x) for x in tenancy_evidence)
+    future_cases = {}
+    for identity, info in tenancy_evidence.items():
+        lease_start = day(info.get("lease_start"))
+        if report_end and lease_start and lease_start > report_end:
+            future_cases[str(identity)] = {
+                "Tenancy ID": str(identity),
+                "Tenant": str(info.get("tenant", "")),
+                "Unit": str(info.get("unit", "")),
+                "Lease starts": lease_start.isoformat(),
+                "Rent through preview": "0.00 — lease not begun",
+                "Saved split receipts": 0,
+                "Saved deposit (KSh; evidence only)": "0.00",
+                "Saved advance rent (KSh; held)": "0.00",
+                "Saved current rent (KSh; requires date check)": "0.00",
+                "Source-verified components": 0,
+                "Posting state": "NO WRITES",
+            }
     totals = defaultdict(lambda: defaultdict(lambda: ZERO))
     linked = []
     held = []
@@ -32,10 +52,10 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     for bank_id, split in saved_splits.items():
         bank_id = str(bank_id)
         tenancy = str(split.get("tenancy_id", ""))
-        if tenancy not in known_tenants:
+        absent_tenancy = tenancy not in known_tenants
+        if absent_tenancy:
             held.append({"Bank row ID": bank_id, "Tenancy ID": tenancy,
-                         "Reason": "Saved split tenancy absent from current charge preview; no reallocation"})
-            continue
+                         "Reason": "Saved tenancy ID absent from preserved history; no reallocation"})
         items = split.get("components")
         original = split.get("original_amount_cents")
         if not isinstance(items, list) or not items or type(original) is not int or original <= 0:
@@ -47,6 +67,8 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
             raise ValueError("Saved receipt split does not sum to original credit: " + bank_id)
         source = rows_by_id.get(bank_id)
         verified = source is not None and money(source["amount"]) == money(Decimal(original) / 100)
+        if tenancy in future_cases:
+            future_cases[tenancy]["Saved split receipts"] += 1
         if source is not None and not verified:
             raise ValueError("Saved split conflicts with permanent bank amount: " + bank_id)
         for index, item in enumerate(items):
@@ -65,12 +87,15 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
                             and (period_start.year, period_start.month) ==
                             (period_end.year, period_end.month))
             reason = None
-            if not verified:
+            if absent_tenancy:
+                reason = "Tenancy identity absent from preserved source; decision retained"
+            elif not verified:
                 reason = "Exact bank row absent from permanent register; saved evidence only"
             elif kind != "security_deposit" and not single_month:
                 reason = "Rental component spans months or lacks period; retain without monthly apportionment"
             elif kind != "security_deposit" and (tenancy, month) not in monthly_keys:
-                reason = "Saved period outside charge preview"
+                reason = ("Future tenancy: receipt held before lease begins; no rent charge yet"
+                          if tenancy in future_cases else "Saved period outside charge preview")
             if reason:
                 held.append({"Bank row ID": bank_id, "Tenancy ID": tenancy,
                              "Component": kind, "Amount (KSh)": str(amount),
@@ -80,11 +105,25 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
                 key = (tenancy, month) if kind != "security_deposit" else None
                 if key is not None:
                     totals[key][kind] += amount
+            if tenancy in future_cases:
+                future = future_cases[tenancy]
+                column = {
+                    "security_deposit": "Saved deposit (KSh; evidence only)",
+                    "advance_rent": "Saved advance rent (KSh; held)",
+                    "current_rent": "Saved current rent (KSh; requires date check)",
+                }[kind]
+                future[column] = str(money(future[column]) + amount)
+                if verified:
+                    future["Source-verified components"] += 1
             linked.append({"Bank row ID": bank_id, "Tenancy ID": tenancy,
                            "Component": kind, "Amount (KSh)": str(amount),
                            "Period start": item.get("period_start"),
                            "Period end": item.get("period_end"),
                            "Bank source matched": verified,
+                           "Tenancy stage": ("Future — rent not started" if tenancy in future_cases
+                                             else "Outside monthly charge preview"
+                                             if (tenancy, month) not in monthly_keys
+                                             else "In monthly preview"),
                            "Posting state": "EVIDENCE ONLY — NO WRITES"})
     for row in monthly_rows:
         key = (str(row["Tenancy ID"]), str(row["Rent month"]))
@@ -101,6 +140,7 @@ def integrate_saved_receipts(monthly_rows, saved_splits, bank_movements, deposit
     return {"receipt_split_evidence": linked,
             "receipt_split_exceptions": held,
             "owner_deposit_evidence": deposits,
+            "future_tenancy_evidence": list(future_cases.values()),
             "saved_split_receipt_count": len(saved_splits),
             "matched_split_components": sum(x["Bank source matched"] for x in linked),
             "financial_postings_created": 0}
