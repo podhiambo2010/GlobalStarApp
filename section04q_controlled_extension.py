@@ -95,8 +95,11 @@ def build_controlled_sql(manifest):
                 for r in source)
     expected_total = str(sum((Decimal(r["amount"]) for r in source), Decimal("0.00")))
     n = len(source)
+    first_date = min(r["transaction_date"] for r in source)
+    last_date = max(r["transaction_date"] for r in source)
     return f"""-- 04Q source-only import; inspect and authorize independently.
 -- Manifest SHA256: {manifest["manifest_sha256"]}
+-- Source provenance: normalized source manifest, NOT an original XLSX byte hash.
 -- No tenancy updates, rent charges, payment allocations or postings.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -114,17 +117,20 @@ DO $gs04q$
 BEGIN
  IF (SELECT count(*) FROM gs04q_stage) <> {n}
     OR (SELECT count(DISTINCT bank_statement_row_id) FROM gs04q_stage) <> {n}
+    OR (SELECT count(DISTINCT movement_fingerprint) FROM gs04q_stage) <> {n}
     OR (SELECT coalesce(sum(amount),0) FROM gs04q_stage) <> {expected_total}
     OR EXISTS (SELECT 1 FROM gs04q_stage WHERE bank_account_key <> '{ACCOUNT}'
                OR amount = 0) THEN
-   RAISE EXCEPTION '04Q staging count, amount or account mismatch';
+   RAISE EXCEPTION '04Q staging count, amount, identity or account mismatch';
  END IF;
  IF EXISTS (
    SELECT 1 FROM gs04q_stage s
    JOIN "{SCHEMA}".bank_movements b
       ON b.bank_account_key=s.bank_account_key
-     AND b.bank_statement_row_id=s.bank_statement_row_id
-   WHERE b.transaction_date IS DISTINCT FROM s.transaction_date
+     AND (b.bank_statement_row_id=s.bank_statement_row_id
+          OR b.movement_fingerprint=s.movement_fingerprint)
+   WHERE b.bank_statement_row_id IS DISTINCT FROM s.bank_statement_row_id
+      OR b.transaction_date IS DISTINCT FROM s.transaction_date
       OR b.bank_reference IS DISTINCT FROM s.bank_reference
       OR b.description IS DISTINCT FROM s.description
       OR b.amount IS DISTINCT FROM s.amount
@@ -132,8 +138,7 @@ BEGIN
  ) THEN
    RAISE EXCEPTION '04Q existing source identity collision';
  END IF;
- -- A matching date/reference/particulars/amount under ANOTHER ID is
- -- evidence of an overlapping export; refuse to create a duplicate.
+ -- An identical movement under a different ID may be an overlapping export.
  IF EXISTS (
    SELECT 1 FROM gs04q_stage s
    JOIN "{SCHEMA}".bank_movements b
@@ -141,22 +146,50 @@ BEGIN
      AND b.transaction_date=s.transaction_date
      AND b.bank_reference IS NOT DISTINCT FROM s.bank_reference
      AND b.description=s.description AND b.amount=s.amount
-   WHERE b.bank_statement_row_id <> s.bank_statement_row_id
+   WHERE b.bank_statement_row_id IS DISTINCT FROM s.bank_statement_row_id
  ) THEN
    RAISE EXCEPTION '04Q equivalent source movement already exists under another identity';
  END IF;
 END $gs04q$;
+-- The permanent bank table has a mandatory first_batch_id FK. Register a
+-- source-manifest batch in the same transaction before inserting movements.
+-- Do not manufacture an original-file SHA256.
+INSERT INTO "{SCHEMA}".import_batches
+ (bank_account_key, snapshot_sha256, provenance_kind, state, period_start, period_end)
+VALUES ('{ACCOUNT}', '{manifest["manifest_sha256"]}', 'SOURCE_MANIFEST',
+        'staged', '{first_date}'::date, '{last_date}'::date)
+ON CONFLICT DO NOTHING;
+CREATE TEMP TABLE gs04q_batch ON COMMIT DROP AS
+SELECT id FROM "{SCHEMA}".import_batches
+WHERE bank_account_key='{ACCOUNT}'
+  AND snapshot_sha256='{manifest["manifest_sha256"]}'
+  AND provenance_kind='SOURCE_MANIFEST'
+  AND file_sha256 IS NULL;
+DO $gs04q_batch_check$
+BEGIN
+ IF (SELECT count(*) FROM gs04q_batch) <> 1 THEN
+   RAISE EXCEPTION '04Q missing or conflicting source-manifest import batch';
+ END IF;
+END $gs04q_batch_check$;
 INSERT INTO "{SCHEMA}".bank_movements
  (bank_account_key, bank_statement_row_id, transaction_date,
-  bank_reference, description, amount, movement_fingerprint)
-SELECT bank_account_key, bank_statement_row_id, transaction_date,
-       bank_reference, description, amount, movement_fingerprint
+  bank_reference, description, amount, movement_fingerprint, first_batch_id)
+SELECT s.bank_account_key, s.bank_statement_row_id, s.transaction_date,
+       s.bank_reference, s.description, s.amount, s.movement_fingerprint,
+       (SELECT id FROM gs04q_batch)
 FROM gs04q_stage s
 WHERE NOT EXISTS (
  SELECT 1 FROM "{SCHEMA}".bank_movements b
  WHERE b.bank_account_key=s.bank_account_key
    AND b.bank_statement_row_id=s.bank_statement_row_id
 );
+INSERT INTO "{SCHEMA}".batch_movements (batch_id, movement_id)
+SELECT (SELECT id FROM gs04q_batch), b.id
+FROM gs04q_stage s
+JOIN "{SCHEMA}".bank_movements b
+  ON b.bank_account_key=s.bank_account_key
+ AND b.bank_statement_row_id=s.bank_statement_row_id
+ON CONFLICT DO NOTHING;
 DO $gs04q_check$
 BEGIN
  IF (SELECT count(*) FROM gs04q_stage s
@@ -166,11 +199,18 @@ BEGIN
      WHERE b.transaction_date=s.transaction_date AND b.description=s.description
        AND b.bank_reference IS NOT DISTINCT FROM s.bank_reference
        AND b.amount=s.amount AND b.movement_fingerprint=s.movement_fingerprint) <> {n}
+    OR (SELECT count(*) FROM gs04q_stage s
+        JOIN "{SCHEMA}".bank_movements b
+          ON b.bank_account_key=s.bank_account_key
+         AND b.bank_statement_row_id=s.bank_statement_row_id
+        JOIN "{SCHEMA}".batch_movements bm ON bm.movement_id=b.id
+        WHERE bm.batch_id=(SELECT id FROM gs04q_batch)) <> {n}
  THEN RAISE EXCEPTION '04Q post-insert source record verification failed'; END IF;
 END $gs04q_check$;
 -- No financial ledger table is written.
 COMMIT;
 """
+
 
 def verify_imported_extension(manifest, permanent_bank_frame):
     """Read-only exact-value confirmation against the current permanent baseline."""
